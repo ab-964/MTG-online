@@ -313,7 +313,7 @@ test('effect helper reads common card wordings', () => {
   assert.deepEqual(t("Mirari's Wake", 'Creatures you control get +1/+1 and have flying.'), ['Creatures you control get +1/+1', 'Creatures you control have Flying']);
   assert.deepEqual(t('Storm-Kiln Artist', 'Storm-Kiln Artist gets +1/+0 for each artifact you control.'), ['This creature gets +1/+0 for each artifact you control']);
   assert.deepEqual(t('Dragonstorm Globe', 'Each Dragon you control enters with an additional +1/+1 counter on it.'), ['Dragon creatures you control enter with 1 extra +1/+1 counter']);
-  assert.deepEqual(t('Bonesplitter', 'Equipped creature gets +2/+0.\nEquip {1}'), ['Equipped/enchanted creature gets +2/+0']);
+  assert.deepEqual(t('Bonesplitter', 'Equipped creature gets +2/+0.\nEquip {1}'), ['Equipped/enchanted permanent gets +2/+0']);
   assert.deepEqual(t('Giant Growth', 'Target creature gets +3/+3 until end of turn.'), []);
   assert.equal(I.suggestEffects({ name: 'Brute', oracle: 'Attacking creatures you control get +1/+0.' }).unhandled, true);
 });
@@ -727,4 +727,23 @@ test('a card\'s own "enters with" counter is applied once, not twice', () => {
   assert.equal(c.counters['+1/+1'], 1);
   assert.equal(E.computeStats(g)[c.id].total, '2/2');
   assert.equal(E.computeStats(g)[c.id].keywords.filter((k) => /ward/.test(k.keyword)).length, 1);
+});
+
+test('effects can reach non-creature permanents (artifacts, lands, any permanent)', () => {
+  const { g, ps } = started(2, [{ name: 'Forest', qty: 30, typeLine: 'Basic Land — Forest' }]);
+  const a = ps[0];
+  E.applyAction(g, a, { type: 'createToken', name: 'Treasure', typeLine: 'Token Artifact — Treasure' });
+  E.applyAction(g, a, { type: 'createToken', name: 'Shield', typeLine: 'Token Artifact', effects: [] });
+  const tr = Object.values(g.cards).find((c) => c.name === 'Treasure');
+  const sh = Object.values(g.cards).find((c) => c.name === 'Shield');
+  E.applyAction(g, a, { type: 'setEffects', cardId: sh.id, effects: [{ kind: 'keyword', who: 'yoursOther', of: 'artifact', keyword: 'hexproof' }] });
+  assert.ok(E.cardKeywords(g, tr).has('hexproof'));
+  assert.match(E.describeEffect(sh.effects[0]), /Other artifacts you control have hexproof/);
+  const land = g.cards[a.zones.hand[0]];
+  E.applyAction(g, a, { type: 'move', cardId: land.id, to: 'battlefield' });
+  assert.ok(!E.cardKeywords(g, land).has('hexproof'));
+  E.applyAction(g, a, { type: 'setEffects', cardId: sh.id, effects: [{ kind: 'keyword', who: 'yours', of: 'permanent', keyword: 'indestructible' }] });
+  assert.ok(E.cardKeywords(g, land).has('indestructible'));
+  const I = require('../js/importer.js');
+  assert.equal(I.suggestEffects({ name: 'X', oracle: 'Artifacts you control have hexproof.' }).suggestions[0].effect.of, 'artifact');
 });

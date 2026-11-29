@@ -3115,26 +3115,26 @@
   /* ---------------------------------------------------- effect builder */
 
   const KIND_LABEL = {
-    pt: 'Creatures get +X/+Y',
-    forEach: 'Creatures get +X/+Y for each…',
-    etb: 'Creatures enter with extra counters / a type',
-    keyword: 'Creatures have a keyword',
-    type: 'Creatures are a type too',
+    pt: 'Get +X/+Y',
+    forEach: 'Get +X/+Y for each…',
+    etb: 'Enter with extra counters / a type',
+    keyword: 'Have a keyword (hexproof, flying…)',
+    type: 'Are a type too',
     becomeCreature: 'This becomes a creature (Spacecraft station)',
     reminder: 'Reminder of an ability (shown on the card)',
   };
   const OP_OPTS = [['', 'any'], ['<=', 'at most'], ['=', 'exactly'], ['>=', 'at least']];
-  const EF_FIELDS = ['ctrMin', 'ctrName', 'text', 'who', 'filter', 'p', 't', 'count', 'where', 'other', 'shares', 'n', 'nFrom', 'counter', 'keyword', 'typeAdd', 'color', 'mvOp', 'mv',
+  const EF_FIELDS = ['of', 'ctrMin', 'ctrName', 'text', 'who', 'filter', 'p', 't', 'count', 'where', 'other', 'shares', 'n', 'nFrom', 'counter', 'keyword', 'typeAdd', 'color', 'mvOp', 'mv',
     'kw', 'pOp', 'pN', 'tOp', 'tN', 'ckw', 'cpOp', 'cpN', 'ctOp', 'ctN'];
 
   function effectFormHTML(e) {
     const who = (v) => `<select data-f="who">${[
-      ['self', 'This creature'],
-      ['attached', 'Equipped/enchanted creature'],
-      ['yours', 'Creatures you control'],
-      ['yoursOther', 'Other creatures you control'],
-      ['opponents', 'Creatures your opponents control'],
-      ['all', 'All creatures'],
+      ['self', 'This card'],
+      ['attached', 'The permanent it is attached to'],
+      ['yours', 'Ones you control'],
+      ['yoursOther', 'Other ones you control'],
+      ['opponents', 'Ones your opponents control'],
+      ['all', 'All of them, anyone\'s'],
     ]
       .map(([k, l]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${l}</option>`)
       .join('')}</select>`;
@@ -3157,7 +3157,10 @@
       <label class="form">Mana value <span class="row gap"><select data-f="mvOp"><option value="">any</option>${[['<=', 'at most'], ['=', 'exactly'], ['>=', 'at least']]
         .map(([k, l]) => `<option value="${k}" ${e.mvOp === k ? 'selected' : ''}>${l}</option>`)
         .join('')}</select><input data-f="mv" type="number" min="0" value="${e.mv != null ? e.mv : 3}" style="width:64px"></span></label></div>`;
-    const whoBlock = `<label class="form">Who ${who(e.who)}</label><label class="form">Type filter ${filter}</label>`;
+    const ofSel = `<select data-f="of">${[['creature', 'Creatures'], ['permanent', 'Any permanents'], ['artifact', 'Artifacts'], ['enchantment', 'Enchantments'], ['land', 'Lands'], ['planeswalker', 'Planeswalkers'], ['battle', 'Battles']]
+      .map(([k, l]) => `<option value="${k}" ${(e.of || 'creature') === k ? 'selected' : ''}>${l}</option>`)
+      .join('')}</select>`;
+    const whoBlock = `<div class="row gap"><label class="form">Who ${who(e.who)}</label><label class="form">Which ${ofSel}</label></div><label class="form">Type filter ${filter}</label>`;
     if (e.kind === 'pt') body += `${whoBlock}${extra}${stats('', 'Only ones with a keyword / power / toughness…')}<label class="form">Get +X / +Y ${pt}</label>`;
     if (e.kind === 'forEach')
       body += `${whoBlock}${stats('', 'Only ones with a keyword / power / toughness…')}

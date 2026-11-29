@@ -407,6 +407,9 @@
             else add({ kind: 'etb', who: m[1] ? 'yoursOther' : 'yours', filter: /^creature$/i.test(subj) ? '' : singular(subj), n: num(m[3]) || 1, counter: m[4] });
           } else if ((m = /^~ enters(?: the battlefield)? with (an?|one|two|three|four|five|six|\d+) ([+-]1\/[+-]1|\w+) counters? on it$/i.exec(s2))) {
             add({ kind: 'etb', who: 'self', n: num(m[1]) || 1, counter: m[2] });
+          } else if ((m = /^(Other )?(Artifacts|Enchantments|Lands|Permanents|Planeswalkers) you control (?:have|gain) (.+)$/.exec(s2))) {
+            const of = m[2].toLowerCase().replace(/s$/, '');
+            for (const k of parseKeywords(m[3])) add({ kind: 'keyword', who: m[1] ? 'yoursOther' : 'yours', of, keyword: k });
           } else if ((m = /^(Other )?(?:([A-Z][\w'-]*) )?[Cc]reatures you control have (.+)$/.exec(s2))) {
             for (const k of parseKeywords(m[3])) add({ kind: 'keyword', who: m[1] ? 'yoursOther' : 'yours', filter: m[2] || '', keyword: k });
           }

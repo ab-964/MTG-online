@@ -282,6 +282,9 @@ function cleanTemplate(t) {
 }
 
 const WHO = ['self', 'attached', 'yours', 'yoursOther', 'opponents', 'all'];
+/** What kind of permanent "who" means (creatures unless the effect says otherwise). */
+const OF = ['creature', 'permanent', 'artifact', 'enchantment', 'land', 'planeswalker', 'battle'];
+const OF_PLURAL = { creature: 'creatures', permanent: 'permanents', artifact: 'artifacts', enchantment: 'enchantments', land: 'lands', planeswalker: 'planeswalkers', battle: 'battles' };
 const COLOR_FILTERS = ['W', 'U', 'B', 'R', 'G', 'C', 'M'];
 const COLOR_WORD = { W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green', C: 'colorless', M: 'multicolored' };
 
@@ -330,6 +333,7 @@ function cleanEffects(list) {
     if (e.kind === 'pt' || e.kind === 'etb' || e.kind === 'keyword' || e.kind === 'type' || e.kind === 'forEach') {
       eff.who = WHO.includes(e.who) ? e.who : 'self';
       eff.filter = str(String(e.filter || '').trim(), 30);
+      if (OF.includes(e.of) && e.of !== 'creature') eff.of = e.of;
       cleanStatFilters(e, eff, '');
     }
     if (COLOR_FILTERS.includes(e.color)) eff.color = e.color;
@@ -382,7 +386,7 @@ function cleanEffects(list) {
 
 const WHO_TEXT = {
   self: 'This creature',
-  attached: 'Equipped/enchanted creature',
+  attached: 'Equipped/enchanted permanent',
   yours: 'Creatures you control',
   yoursOther: 'Other creatures you control',
   opponents: "Creatures your opponents control",
@@ -406,7 +410,8 @@ function describeEffectCore(e) {
   };
   const who = () => {
     if (e.who === 'self' || e.who === 'attached' || !WHO_TEXT[e.who]) return WHO_TEXT[e.who] || 'This creature';
-    const [pre, rest] = { yours: ['', 'creatures you control'], yoursOther: ['other ', 'creatures you control'], opponents: ['', 'creatures your opponents control'], all: ['all ', 'creatures'] }[e.who];
+    const noun = OF_PLURAL[e.of || 'creature'];
+    const [pre, rest] = { yours: ['', `${noun} you control`], yoursOther: ['other ', `${noun} you control`], opponents: ['', `${noun} your opponents control`], all: ['all ', noun] }[e.who];
     const x = e.kind === 'forEach' ? { color: '', mv: '' } : extraText(e);
     const out = `${pre}${x.color}${e.filter ? `${e.filter} ` : ''}${rest}${x.mv}${statText('')}`;
     return out[0].toUpperCase() + out.slice(1);
@@ -796,7 +801,10 @@ function dropAttachments(game, card) {
 
 /** Effect "who" matching: does source effect e (on card src) apply to target card t? */
 function effectHits(game, e, src, t) {
-  if (!isCreature(t) && e.who !== 'self' && e.who !== 'attached') return false;
+  if (e.who !== 'self' && e.who !== 'attached') {
+    const of = e.of || 'creature';
+    if (of === 'creature' ? !isCreature(t) : of !== 'permanent' && !hasType(t, of)) return false;
+  }
   switch (e.who) {
     case 'self':
       if (t.id !== src.id) return false;
