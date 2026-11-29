@@ -805,3 +805,34 @@ body.phone-mode .log .e .rx-add { opacity: .55; }
 .combat.combat-ov .cb-target { background: rgba(20,24,31,.78); }
 .combat.combat-ov .cbo-top { text-shadow: 0 1px 3px #000; }
 .cbo-avail { background: rgba(14,17,22,.75); }
+/* ============================================================ v6 */
+/* highlights (middle-click): a glowing ring in each highlighter's colour, split between players */
+.card.hl::before, .card.hl::after { content: ''; position: absolute; inset: -5px; border-radius: calc(var(--card-r) + 5px); background: var(--hlbg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  padding: 4px; pointer-events: none; z-index: 3; }
+.card.hl::before { filter: blur(7px); opacity: .95; inset: -8px; padding: 7px; }
+/* dice in your colour, full strength */
+.die .d-out { fill: color-mix(in srgb, var(--dc) 88%, #000 12%); stroke: #0a0a0a; }
+.die .d-in { fill: color-mix(in srgb, var(--dc) 82%, #fff 18%); }
+.die .dn { color: var(--dn, #111); text-shadow: none; }
+/* random number chip */
+.die.rngchip { width: 90px; height: 70px; border-radius: 14px; background: var(--dc); border: 3px solid color-mix(in srgb, var(--dc) 60%, #000 40%); box-shadow: 0 4px 10px rgba(0,0,0,.55);
+  display: flex; align-items: center; justify-content: center; color: var(--dn, #111); }
+.die.rngchip .dn { position: static; transform: none; font-size: 28px; color: var(--dn, #111); }
+.die.rngchip .rmin, .die.rngchip .rmax { position: absolute; bottom: 3px; font-size: 10px; opacity: .75; font-weight: 700; }
+.die.rngchip .rmin { left: 7px; } .die.rngchip .rmax { right: 7px; }
+.die.rngchip.rolling { animation: rngshake .12s linear infinite; }
+@keyframes rngshake { 0% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } 100% { transform: rotate(-4deg); } }
+/* life: type the total */
+.lf-type { width: 90px; font-size: 26px; font-weight: 800; text-align: center; }
+/* token piles */
+.card.is-pile { box-shadow: 4px -4px 0 -1px #2b2f38, 8px -8px 0 -2px #23262d, 0 2px 6px rgba(0,0,0,.5); }
+.card .pcount { position: absolute; top: 4px; right: 4px; background: rgba(0,0,0,.85); color: #fff; font-weight: 800; font-size: 15px; padding: 1px 7px; border-radius: 8px; z-index: 4; }
+.card .psegs { position: absolute; left: 3px; right: 3px; bottom: 3px; display: flex; gap: 2px; z-index: 4; }
+.card .pseg { flex: 1; border: 0; border-radius: 4px; font-size: 11px; font-weight: 800; padding: 2px 0; cursor: pointer; color: #fff; }
+.card .pseg.able { background: #2f7d46; } .card .pseg.tapped { background: #6b5a2a; } .card .pseg.sick { background: #4a4f5c; }
+.card .pseg.zero { opacity: .35; }
+.card .pask { position: absolute; left: -6px; right: -6px; top: 34%; background: rgba(14,17,22,.95); border: 1px solid #8fb3e0; border-radius: 8px; padding: 4px; z-index: 6; text-align: center; font-size: 11px; color: #fff; }
+.card .pask button { margin: 3px 2px 0; font-size: 11px; padding: 2px 8px; border-radius: 6px; border: 1px solid #5b6b85; background: #232a36; color: #fff; cursor: pointer; }
+.cb-count { display: block; text-align: center; font-weight: 800; color: #fff; }
+.pm-row { align-items: center; }

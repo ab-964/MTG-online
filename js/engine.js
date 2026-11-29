@@ -36,6 +36,7 @@ const PLANE_V = 3;
 const CARD_W = 100;
 const CARD_H = 140;
 const LOG_LIMIT = 400;
+const RNG_ANIM_MS = 1400;
 const REACTIONS = ['😠', '😂', '🖕', '😭', '😨', '💀', '👍', '😈', '🫰', '😛'];
 
 const rid = (bytes = 6) => randomHex(bytes);
@@ -306,8 +307,8 @@ function extraText(e) {
   const mv = e.mvOp ? ` with mana value ${e.mvOp === '<=' ? `${e.mv} or less` : e.mvOp === '>=' ? `${e.mv} or greater` : e.mv}` : '';
   return { color: e.color ? `${COLOR_WORD[e.color]} ` : '', mv };
 }
-const WHERE = ['you', 'opp', 'all', 'yourGraveyard'];
-const KINDS = ['pt', 'forEach', 'etb', 'keyword', 'type'];
+const WHERE = ['you', 'opp', 'all', 'yourGraveyard', 'thisCounters'];
+const KINDS = ['pt', 'forEach', 'etb', 'keyword', 'type', 'becomeCreature', 'reminder'];
 const OPS = ['<=', '=', '>='];
 function cleanStatFilters(e, eff, pre) {
   const kw = str(String(e[`${pre}kw`] || '').trim().toLowerCase(), 30);
@@ -332,6 +333,19 @@ function cleanEffects(list) {
       cleanStatFilters(e, eff, '');
     }
     if (COLOR_FILTERS.includes(e.color)) eff.color = e.color;
+    // "only while this has at least N (charge) counters" — Spacecraft stations, level-ups, etc.
+    if (e.ctrMin !== '' && e.ctrMin != null && Number.isFinite(Number(e.ctrMin)) && Number(e.ctrMin) > 0) {
+      eff.ctrMin = int(e.ctrMin, 1, 99, 1);
+      eff.ctrName = str(String(e.ctrName || 'charge').trim(), 20) || 'charge';
+    }
+    if (e.kind === 'becomeCreature') {
+      eff.p = int(e.p, -99, 99, 0);
+      eff.t = int(e.t, -99, 99, 0);
+    }
+    if (e.kind === 'reminder') {
+      eff.text = str(String(e.text || '').trim(), 200);
+      if (!eff.text) continue;
+    }
     if (['<=', '=', '>='].includes(e.mvOp) && e.mv !== '' && e.mv !== null && e.mv !== undefined && Number.isFinite(Number(e.mv))) {
       eff.mvOp = e.mvOp;
       eff.mv = int(e.mv, 0, 20, 0);
@@ -343,6 +357,7 @@ function cleanEffects(list) {
     if (e.kind === 'forEach') {
       eff.count = str(String(e.count || 'creature').trim(), 30) || 'creature';
       eff.where = WHERE.includes(e.where) ? e.where : 'you';
+      if (eff.where === 'thisCounters') eff.count = str(String(e.count || 'any').trim(), 20) || 'any';
       eff.other = !!e.other;
       eff.shares = !!e.shares;
       cleanStatFilters(e, eff, 'c');
@@ -377,6 +392,10 @@ const WHERE_TEXT = { you: 'you control', opp: 'your opponents control', all: 'on
 
 /** Human-readable sentence for an effect, e.g. "Other Elf creatures you control get +1/+1". */
 function describeEffect(e) {
+  const base = describeEffectCore(e);
+  return e.ctrMin ? `${base} (while this has ${e.ctrMin}+ ${e.ctrName} counter${e.ctrMin === 1 ? '' : 's'})` : base;
+}
+function describeEffectCore(e) {
   const statText = (pre) => {
     const bits = [];
     if (e[`${pre}kw`]) bits.push(`with ${e[`${pre}kw`]}`);
@@ -397,6 +416,8 @@ function describeEffect(e) {
     case 'pt':
       return `${who()} ${plural ? 'get' : 'gets'} ${sign(e.p)}/${sign(e.t)}`;
     case 'forEach': {
+      if (e.where === 'thisCounters')
+        return `${who()} ${plural ? 'get' : 'gets'} ${sign(e.p)}/${sign(e.t)} for each ${e.count === 'any' ? '' : `${e.count} `}counter on this card`;
       const rel = e.who === 'self' ? 'it' : 'that creature';
       return `${who()} ${plural ? 'get' : 'gets'} ${sign(e.p)}/${sign(e.t)} for each ${e.other ? 'other ' : ''}${extraText(e).color}${e.count}${extraText(e).mv}${statText('c')} ${WHERE_TEXT[e.where]}${e.shares ? ` that shares a creature type with ${rel}` : ''}`;
     }
@@ -407,6 +428,10 @@ function describeEffect(e) {
       const tail = e.typeAdd ? `${bits.length ? ', and' : ''} as ${/^[aeiou]/i.test(e.typeAdd) ? 'an' : 'a'} ${e.typeAdd} in addition to ${plural ? 'their' : 'its'} other types` : '';
       return `${who()} ${plural ? 'enter' : 'enters'}${bits.length ? ` with ${bits.join('')}` : ''}${tail}`;
     }
+    case 'becomeCreature':
+      return `This becomes an artifact creature with base power/toughness ${e.p}/${e.t}`;
+    case 'reminder':
+      return `Reminder: ${e.text}`;
     case 'type':
       return `${who()} ${plural ? 'are' : 'is'} ${/^[aeiou]/i.test(e.typeAdd) ? 'an' : 'a'} ${e.typeAdd} in addition to ${plural ? 'their' : 'its'} other types`;
     case 'keyword':
@@ -559,7 +584,7 @@ function isLand(card) {
   return /\bLand\b/.test(currentType(card)) && !/\bCreature\b/.test(currentType(card));
 }
 function isCreature(card) {
-  return /\bCreature\b/.test(currentType(card));
+  return /\bCreature\b/.test(currentType(card)) || extraTypesOf(card).some((t) => /^creature$/i.test(t));
 }
 /** Does a card's type line contain this word (e.g. "Dragon", "artifact")? Handles simple plurals. */
 function hasType(card, word) {
@@ -727,6 +752,43 @@ function autoStack(game, card) {
   stackInsert(game, [card.id], mate, st ? st.arr.length : 1);
 }
 
+/* ----------------------------------------------------------- token piles */
+
+const PILE_STATES = ['able', 'tapped', 'sick']; // can tap · tapped · can't tap yet (summoning sick)
+const PILE_WORD = { able: 'able to tap', tapped: 'tapped', sick: "can't tap yet" };
+const pileTotal = (c) => (c.pile ? c.pile.able + c.pile.tapped + c.pile.sick : 1);
+/** A plain token with nothing special on it can join a pile. */
+const pileable = (c) =>
+  c && c.isToken && c.zone === 'battlefield' && !c.faceDown && !c.attachedTo && !c.note && !c.edited && !Object.keys(c.counters || {}).length && !(c.ptMod && (c.ptMod.p || c.ptMod.t));
+const sameToken = (a, b) => a.name === b.name && (a.pt || '') === (b.pt || '') && (a.img || '') === (b.img || '') && (a.typeLine || '') === (b.typeLine || '');
+/** A pile down to one token turns back into a normal token; an empty one is gone. */
+function settlePile(game, c) {
+  if (!c.pile) return;
+  const n = pileTotal(c);
+  if (n <= 0) {
+    leaveCombat(game, c.id);
+    destroyCard(game, c);
+  } else if (n === 1) {
+    c.tapped = c.pile.tapped === 1;
+    c.pile = null;
+    c.pilePrompt = null;
+  }
+}
+/** Make `n` separate tokens from a pile (placed next to it). */
+function splitFromPile(game, c, from, n) {
+  const made = [];
+  for (let i = 0; i < n && c.pile[from] > 0; i++) {
+    c.pile[from] -= 1;
+    const t = instantiate(game, c, c.owner, { isToken: true });
+    t.isCommander = false;
+    t.tapped = from === 'tapped';
+    autoPlace(game, c.zp, t, { x: c.x + 170, y: c.y + 70 });
+    placeIn(game, t, 'battlefield', c.zp);
+    made.push(t);
+  }
+  return made;
+}
+
 /** When a permanent leaves, anything attached to it falls off (stays on the battlefield). */
 function dropAttachments(game, card) {
   for (const c of Object.values(game.cards)) if (c.attachedTo === card.id) c.attachedTo = null;
@@ -765,9 +827,14 @@ function effectSources(game) {
   for (const p of game.players)
     for (const id of p.zones.battlefield) {
       const c = game.cards[id];
-      if (c && !c.faceDown) for (const e of c.effects || []) if (e.on) out.push([c, e]);
+      if (c && !c.faceDown) for (const e of c.effects || []) if (e.on && conditionMet(c, e)) out.push([c, e]);
     }
   return out;
+}
+/** "While this has at least N charge counters" style conditions. */
+function conditionMet(c, e) {
+  if (!e.ctrMin) return true;
+  return ((c.counters || {})[e.ctrName || 'charge'] || 0) >= e.ctrMin;
 }
 
 /** Apply "enters with extra counters" effects to a card that just entered. Returns log notes. */
@@ -775,7 +842,9 @@ function applyEtbEffects(game, card) {
   const notes = [];
   if (card.faceDown) return notes;
   const sources = effectSources(game);
-  for (const e of card.effects || []) if (e.on && e.kind === 'etb' && e.who === 'self') sources.push([card, e]);
+  // the entering card is normally already on the battlefield (and so in the list); only add its own if not
+  if (!sources.some(([src]) => src.id === card.id))
+    for (const e of card.effects || []) if (e.on && e.kind === 'etb' && e.who === 'self' && conditionMet(card, e)) sources.push([card, e]);
   let stats = null;
   for (const [src, e] of sources) {
     if (e.kind !== 'etb') continue;
@@ -803,6 +872,11 @@ function applyEtbEffects(game, card) {
 
 function countFor(game, e, src, rel = src) {
   let n = 0;
+  if (e.where === 'thisCounters') {
+    const ctr = src.counters || {};
+    if (e.count && e.count !== 'any') return ctr[e.count] || 0;
+    return Object.values(ctr).reduce((s2, v) => s2 + (v || 0), 0);
+  }
   const ok = (c) => hasType(c, e.count) && matchesExtra(c, e) && matchesStatFilters(c, e, 'c') && (!e.shares || (isCreature(c) && sharesCreatureType(c, rel)));
   if (e.where === 'yourGraveyard') {
     const p = getPlayer(game, src.zp);
@@ -833,6 +907,7 @@ function computeStats(game) {
   GRANTED = null;
   const granted = new Map();
   for (const [src, e] of sources) {
+    if (e.kind === 'becomeCreature') granted.set(src.id, (granted.get(src.id) || []).concat('Artifact', 'Creature'));
     if (e.kind !== 'type') continue;
     for (const p of game.players)
       for (const id of p.zones.battlefield) {
@@ -852,7 +927,9 @@ function computeStatsInner(game, stats, sources) {
     for (const id of p.zones.battlefield) {
       const c = game.cards[id];
       if (!c || c.faceDown) continue;
-      const base = parsePT(c.flipped && c.backPt ? c.backPt : c.pt);
+      const becomes = sources.find(([src, e]) => src.id === c.id && e.kind === 'becomeCreature');
+      const base = becomes ? parsePT(`${becomes[1].p}/${becomes[1].t}`) : parsePT(c.flipped && c.backPt ? c.backPt : c.pt);
+      const reminders = sources.filter(([src, e]) => src.id === c.id && e.kind === 'reminder').map(([, e]) => e.text);
       const parts = [];
       const net = (c.counters['+1/+1'] || 0) - (c.counters['-1/-1'] || 0);
       if (net) parts.push({ src: 'counters', p: net, t: net, counter: true });
@@ -867,7 +944,7 @@ function computeStatsInner(game, stats, sources) {
         if (e.kind === 'keyword' && effectHits(game, e, src, c)) keywords.push({ keyword: e.keyword, src: src.name });
       }
       const gainedTypes = extraTypesOf(c);
-      if (!base && !parts.length && !keywords.length && !gainedTypes.length) continue;
+      if (!base && !parts.length && !keywords.length && !gainedTypes.length && !reminders.length) continue;
       const sp = parts.reduce((s, x) => s + x.p, 0);
       const st = parts.reduce((s, x) => s + x.t, 0);
       const fx = parts.filter((x) => !x.counter);
@@ -885,6 +962,8 @@ function computeStatsInner(game, stats, sources) {
         // sum of non-counter bonuses (manual + effects), shown as one badge on the card
         fx: fx.length ? { p: fx.reduce((s, x) => s + x.p, 0), t: fx.reduce((s, x) => s + x.t, 0) } : null,
         types: gainedTypes,
+        creature: isCreature(c),
+        reminders,
       };
     }
   return stats;
@@ -949,6 +1028,11 @@ function moveCard(game, actor, a, { quiet = false } = {}) {
     }
   }
   placeIn(game, card, to, destP, { pos: a.pos });
+  if (fromZone !== to) card.hl = [];
+  if (fromZone === 'reveal' && game.reveal) {
+    if (game.reveal.found === card.id) game.reveal.found = null;
+    if (!game.reveal.ids.length) game.reveal = null;
+  }
   if (fromZone === 'battlefield' && (to !== 'battlefield' || fromP !== destP)) leaveCombat(game, card.id);
   if (to === 'battlefield' && fromZone !== 'battlefield' && !card.faceDown && /\bPlaneswalker\b/.test(currentType(card)) && card.loyalty && /^\d+$/.test(card.loyalty) && !card.counters.loyalty)
     card.counters.loyalty = Number(card.loyalty);
@@ -1116,7 +1200,7 @@ function attackDamage(game, at, stats) {
     p = b ? b.p : null;
   }
   if (p == null) return null;
-  let dmg = Math.max(0, p);
+  let dmg = Math.max(0, p) * (c.pile ? at.count || 1 : 1);
   if (cardKeywords(game, c, stats).has('double strike')) dmg *= 2;
   for (const m of at.mods) dmg = m.op === 'x' ? dmg * m.n : dmg + m.n;
   return Math.max(0, dmg);
@@ -1130,6 +1214,13 @@ function endCombat(game, actor) {
     const c = game.cards[at.cardId];
     if (!c || c.zone !== 'battlefield') continue;
     if (!cardKeywords(game, c, stats).has('vigilance')) {
+      if (c.pile) {
+        const n = Math.min(at.count || 1, c.pile.able);
+        c.pile.able -= n;
+        c.pile.tapped += n;
+        tapped.push(`${n} ${c.name}`);
+        continue;
+      }
       c.tapped = true;
       tapped.push(c.name);
     }
@@ -1139,7 +1230,7 @@ function endCombat(game, actor) {
     const tgt = at.target.kind === 'player' ? (getPlayer(game, at.target.id) || {}).name : (game.cards[at.target.id] || {}).name;
     const blk = at.blockers.map((b) => (game.cards[b] || {}).name).filter(Boolean);
     const d = attackDamage(game, at, stats);
-    return `${c ? c.name : '?'} → ${tgt || '?'}${blk.length ? ` (blocked by ${blk.join(', ')})` : ' (unblocked)'}${d == null ? '' : `, ${d} dmg`}`;
+    return `${c ? `${c.pile ? `${at.count || 1}× ` : ''}${c.name}` : '?'} → ${tgt || '?'}${blk.length ? ` (blocked by ${blk.join(', ')})` : ' (unblocked)'}${d == null ? '' : `, ${d} dmg`}`;
   });
   addLog(game, `Combat done. ${lines.join('; ') || 'No attackers.'}`, { kind: 'turn' });
   game.combat = null;
@@ -1178,6 +1269,9 @@ function needsPermission(game, actor, a) {
     case 'setEffects':
     case 'unattach':
     case 'editCard':
+    case 'makePile':
+    case 'pileMove':
+    case 'pileSplit':
     case 'setCastCount':
     case 'setTokenImage':
     case 'stackInsert':
@@ -1284,8 +1378,17 @@ function applyAction(game, actor, a, opts = {}) {
   if (actor && actor.out && a && !LOGGED_WHEN_OUT.has(a.type)) game.log = game.log.filter((e) => e.id < firstId);
   return res;
 }
+const SPLITS_PILE = new Set(['cardCounter', 'setCounters', 'setPtMod', 'note', 'attach', 'editCard', 'setTokenImage', 'faceDown', 'flip']);
 function applyActionInner(game, actor, a, opts = {}) {
   if (!a || typeof a !== 'object') fail('Bad action.');
+  if (SPLITS_PILE.has(a.type) && a.cardId && game.cards[a.cardId] && game.cards[a.cardId].pile) {
+    // changing one token in a pile makes it its own token
+    const c = game.cards[a.cardId];
+    const from = PILE_STATES.find((k) => c.pile[k] > 0);
+    const [one] = splitFromPile(game, c, from, 1);
+    settlePile(game, c);
+    a = { ...a, cardId: one.id };
+  }
   if (!opts.approved) {
     const victim = needsPermission(game, actor, a);
     if (victim) return createRequest(game, actor, victim, a);
@@ -1322,6 +1425,17 @@ function applyActionInner(game, actor, a, opts = {}) {
       for (const id of ids) {
         const c = game.cards[id];
         if (!c || c.zone !== 'battlefield') continue;
+        if (c.pile) {
+          const tapOne = typeof a.tapped === 'boolean' ? a.tapped : c.pile.able > 0;
+          const from = tapOne ? 'able' : 'tapped';
+          const n = Math.min(int(a.n, 1, 999, 1), c.pile[from]);
+          if (!n) continue;
+          c.pile[from] -= n;
+          c.pile[tapOne ? 'tapped' : 'able'] += n;
+          state = tapOne;
+          names.push(`${n} ${c.name}`);
+          continue;
+        }
         c.tapped = typeof a.tapped === 'boolean' ? a.tapped : !c.tapped;
         state = c.tapped;
         names.push(c.faceDown && c.zp !== actor.id ? 'a face-down card' : c.name);
@@ -1333,7 +1447,14 @@ function applyActionInner(game, actor, a, opts = {}) {
 
     case 'untapAll': {
       const p = a.playerId ? needPlayer(game, a.playerId) : actor;
-      for (const id of p.zones.battlefield) game.cards[id].tapped = false;
+      for (const id of p.zones.battlefield) {
+        const c = game.cards[id];
+        c.tapped = false;
+        if (c.pile) {
+          c.pile.able += c.pile.tapped;
+          c.pile.tapped = 0;
+        }
+      }
       addLog(game, `${actor.name} untapped all of ${p.id === actor.id ? 'their' : `${p.name}'s`} permanents.`);
       break;
     }
@@ -1426,7 +1547,8 @@ function applyActionInner(game, actor, a, opts = {}) {
         vx: num(a.vx, -6000, 6000, 600),
         vy: num(a.vy, -6000, 6000, -800),
       };
-      addLog(game, `${actor.name} rolled ${v} for turn order.`, { kind: 'roll' });
+      const fr = simulateDie(st.anims[actor.id].sx, st.anims[actor.id].sy, st.anims[actor.id].vx, st.anims[actor.id].vy, TRAY_W, TRAY_H);
+      addLog(game, `${actor.name} rolled ${v} for turn order.`, { kind: 'roll', showAt: Date.now() + Math.round((fr.length / 60) * 1000) + 250 });
       if (!st.eligible.length) resolveTurnOrder(game);
       break;
     }
@@ -1462,7 +1584,8 @@ function applyActionInner(game, actor, a, opts = {}) {
       [d.x, d.y] = frames[frames.length - 1];
       d.value = randomInt(20) + 1;
       d.seq = game.nextSeq++;
-      addLog(game, `${actor.name} rolled a d20: ${d.value}`, { kind: 'roll' });
+      d.kind = 'd20';
+      addLog(game, `${actor.name} rolled a d20: ${d.value}`, { kind: 'roll', showAt: Date.now() + Math.round((frames.length / 60) * 1000) + 250 });
       break;
     }
 
@@ -1676,9 +1799,13 @@ function applyActionInner(game, actor, a, opts = {}) {
         target = { kind: 'player', id: p.id };
       }
       let at = cb.attacks.find((x) => x.cardId === c.id);
-      if (at) at.target = target;
-      else {
-        at = { id: rid(3), cardId: c.id, target, blockers: [], mods: [] };
+      const count = c.pile ? Math.max(1, Math.min(int(a.count, 1, 999, c.pile.able), c.pile.able)) : 1;
+      if (c.pile && !c.pile.able) fail(`None of the ${c.name} tokens can tap right now.`);
+      if (at) {
+        at.target = target;
+        if (c.pile && a.count != null) at.count = count;
+      } else {
+        at = { id: rid(3), cardId: c.id, target, blockers: [], mods: [], ...(c.pile ? { count } : {}) };
         cb.attacks.push(at);
         for (const other of cb.attacks) other.blockers = other.blockers.filter((b) => b !== c.id);
       }
@@ -1703,7 +1830,14 @@ function applyActionInner(game, actor, a, opts = {}) {
       const c = needCard(game, a.cardId);
       if (c.zone !== 'battlefield' || c.zp !== actor.id) fail('Block with creatures you control.');
       for (const other of cb.attacks) other.blockers = other.blockers.filter((b) => b !== c.id);
-      at.blockers.push(c.id);
+      const src = game.cards[at.cardId];
+      if (src && src.pile && (at.count || 1) > 1) {
+        // blocking one token from a group: it pops out as its own column
+        const [one] = splitFromPile(game, src, 'able', 1);
+        at.count -= 1;
+        cb.attacks.splice(cb.attacks.indexOf(at) + 1, 0, { id: rid(3), cardId: one.id, target: { ...at.target }, blockers: [c.id], mods: [] });
+        settlePile(game, src);
+      } else at.blockers.push(c.id);
       combatChanged(game);
       return { quiet: true };
     }
@@ -1907,7 +2041,13 @@ function applyActionInner(game, actor, a, opts = {}) {
     case 'clone': {
       const src = needCard(game, a.cardId);
       const pid = src.zone === 'battlefield' ? src.zp : actor.id;
-      const count = int(a.count, 1, 30, 1);
+      const count = int(a.count, 1, src.pile ? 999 : 30, 1);
+      if (src.pile) {
+        const st = PILE_STATES.includes(a.pileState) ? a.pileState : 'sick';
+        src.pile[st] += count;
+        addLog(game, `${actor.name} created ${count} more ${src.name} token${count === 1 ? '' : 's'} (${PILE_WORD[st]}). The pile has ${pileTotal(src)}.`);
+        break;
+      }
       for (let i = 0; i < count; i++) {
         const c = instantiate(game, src, actor.id, { isToken: true });
         c.isCommander = false;
@@ -1975,6 +2115,11 @@ function applyActionInner(game, actor, a, opts = {}) {
       if (game.settings.autoUntap) {
         for (const id of next.zones.battlefield) game.cards[id].tapped = false;
         game.turn.phase = 1;
+      }
+      // token piles ask before their tapped / summoning-sick tokens become able to tap
+      for (const id of next.zones.battlefield) {
+        const c = game.cards[id];
+        if (c && c.pile) c.pilePrompt = { tapped: c.pile.tapped > 0, sick: c.pile.sick > 0 };
       }
       if (game.settings.autoDraw) {
         if (drawCards(game, next, 1)) addLog(game, `${next.name} drew for the turn.`);
@@ -2132,6 +2277,103 @@ function applyActionInner(game, actor, a, opts = {}) {
       return { quiet: true };
     }
 
+    case 'makePile': {
+      const c = needCard(game, a.cardId);
+      if (!pileable(c) && !c.pile) fail('Only plain tokens (no counters, bonuses or notes) can go in a pile.');
+      const p = getPlayer(game, c.zp);
+      const mates = p.zones.battlefield.map((id) => game.cards[id]).filter((x) => x && x.id !== c.id && sameToken(x, c) && (pileable(x) || x.pile));
+      const host = c.pile ? c : mates.find((x) => x.pile) || c;
+      const all = [c, ...mates].filter((x) => x !== host);
+      if (!host.pile) {
+        unstack(game, host);
+        host.pile = { able: host.tapped ? 0 : 1, tapped: host.tapped ? 1 : 0, sick: 0 };
+        host.tapped = false;
+      }
+      for (const x of all) {
+        if (x.pile) for (const k of PILE_STATES) host.pile[k] += x.pile[k];
+        else host.pile[x.tapped ? 'tapped' : 'able'] += 1;
+        leaveCombat(game, x.id);
+        destroyCard(game, x);
+      }
+      addLog(game, `${actor.name} made a pile of ${pileTotal(host)} ${host.name} tokens.`);
+      break;
+    }
+
+    case 'pileMove': {
+      const c = needCard(game, a.cardId);
+      if (!c.pile) fail('That is not a pile.');
+      if (!PILE_STATES.includes(a.from) || !PILE_STATES.includes(a.to) || a.from === a.to) fail('Pick where they move from and to.');
+      const n = Math.min(int(a.n, 1, 999, 1), c.pile[a.from]);
+      if (!n) fail(`No ${c.name} tokens are ${PILE_WORD[a.from]}.`);
+      c.pile[a.from] -= n;
+      c.pile[a.to] += n;
+      if (a.from === 'tapped' && c.pilePrompt) c.pilePrompt.tapped = false;
+      if (a.from === 'sick' && c.pilePrompt) c.pilePrompt.sick = false;
+      addLog(game, `${actor.name}: ${n} ${c.name} token${n === 1 ? '' : 's'} moved from ${PILE_WORD[a.from]} to ${PILE_WORD[a.to]}.`);
+      settlePile(game, c);
+      break;
+    }
+
+    case 'pileSplit': {
+      const c = needCard(game, a.cardId);
+      if (!c.pile) fail('That is not a pile.');
+      const from = PILE_STATES.includes(a.from) ? a.from : PILE_STATES.find((k) => c.pile[k] > 0);
+      const made = splitFromPile(game, c, from, int(a.n, 1, 50, 1));
+      addLog(game, `${actor.name} took ${made.length} ${c.name} token${made.length === 1 ? '' : 's'} out of the pile.`);
+      settlePile(game, c);
+      result.split = made.map((t) => t.id);
+      break;
+    }
+
+    case 'pilePrompt': {
+      const c = needCard(game, a.cardId);
+      if (!c.pile || !c.pilePrompt) break;
+      const which = a.which === 'sick' ? 'sick' : 'tapped';
+      c.pilePrompt[which] = false;
+      if (a.yes && c.pile[which]) {
+        const n = c.pile[which];
+        c.pile.able += n;
+        c.pile[which] = 0;
+        addLog(game, `${actor.name}: ${n} ${c.name} token${n === 1 ? '' : 's'} can tap again.`);
+      } else return { quiet: true };
+      break;
+    }
+
+    case 'rng': {
+      let lo = int(a.min, -100000, 100000, 1);
+      let hi = int(a.max, -100000, 100000, 6);
+      if (hi < lo) [lo, hi] = [hi, lo];
+      const value = lo + randomInt(hi - lo + 1);
+      const mine = Object.values(game.dice).filter((d) => d.owner === actor.id);
+      if (mine.length >= 4) for (const d of mine.slice(0, mine.length - 3)) delete game.dice[d.id];
+      const id = rid(3);
+      const hx = a.hint && Number.isFinite(Number(a.hint.x)) ? Number(a.hint.x) : TABLE_W / 2;
+      const hy = a.hint && Number.isFinite(Number(a.hint.y)) ? Number(a.hint.y) : TABLE_H / 2;
+      game.dice[id] = { id, owner: actor.id, kind: 'rng', min: lo, max: hi, value, seq: game.nextSeq++, x: num(hx - 45, 0, TABLE_W - 90, 0), y: num(hy - 35, 0, TABLE_H - 70, 0) };
+      addLog(game, `${actor.name} rolled a random number from ${lo} to ${hi}: ${value}`, { kind: 'roll', showAt: Date.now() + RNG_ANIM_MS + 200 });
+      break;
+    }
+
+    case 'highlight': {
+      const c = needCard(game, a.cardId);
+      c.hl = (c.hl || []).filter((id) => getPlayer(game, id));
+      const i = c.hl.indexOf(actor.id);
+      if (a.value === false || (a.value !== true && i >= 0)) {
+        if (i >= 0) c.hl.splice(i, 1);
+      } else if (i < 0) c.hl.push(actor.id);
+      return { quiet: true };
+    }
+
+    case 'libraryBottom': {
+      // put some cards from the top of your library on the bottom in a random order (after peeking)
+      const want = new Set((Array.isArray(a.cardIds) ? a.cardIds : []).slice(0, 100));
+      const ids = actor.zones.library.filter((id) => want.has(id));
+      if (!ids.length) break;
+      actor.zones.library = actor.zones.library.filter((id) => !want.has(id)).concat(shuffle(ids.slice()));
+      addLog(game, `${actor.name} put ${ids.length} card${ids.length === 1 ? '' : 's'} on the bottom of their library in a random order.`);
+      break;
+    }
+
     case 'setTokenImage': {
       const c = needCard(game, a.cardId);
       if (!c.isToken) fail('Only tokens can have an uploaded picture.');
@@ -2254,6 +2496,7 @@ function cardView(c, viewerId, forceVisible = false, stats = null) {
     faceDown: c.faceDown,
     note: c.note,
     attachedTo: c.attachedTo || null,
+    hl: c.hl || [],
   };
   const hidden = !forceVisible && c.faceDown && c.owner !== viewerId && c.zp !== viewerId;
   if (hidden) return { ...base, hidden: true };
@@ -2285,6 +2528,9 @@ function cardView(c, viewerId, forceVisible = false, stats = null) {
     castCount: c.castCount,
     tokens: c.tokens,
     edited: !!c.edited,
+    hl: c.hl || [],
+    pile: c.pile || null,
+    pilePrompt: c.pilePrompt || null,
     extraTypes: c.extraTypes || [],
   };
 }

@@ -635,3 +635,96 @@ test('token pictures, reveal X, GIF chat lines', () => {
   assert.equal(g.log.length, n);
   assert.ok(E.REACTIONS.includes('😛'));
 });
+
+test('token piles: make, tap, move, copies, prompts, combat', () => {
+  const { g, ps } = started(2, [{ name: 'Bear', qty: 30, typeLine: 'Creature — Bear', pt: '2/2' }]);
+  const [a, b] = ps;
+  g.turn.active = a.id;
+  E.applyAction(g, a, { type: 'createToken', name: 'Soldier', pt: '1/1', typeLine: 'Token Creature — Soldier', count: 8 });
+  const soldiers = () => Object.values(g.cards).filter((c) => c.name === 'Soldier');
+  E.applyAction(g, a, { type: 'tap', cardId: soldiers()[0].id });
+  E.applyAction(g, a, { type: 'makePile', cardId: soldiers()[1].id });
+  assert.equal(soldiers().length, 1);
+  const pile = soldiers()[0];
+  assert.deepEqual(pile.pile, { able: 7, tapped: 1, sick: 0 });
+  E.applyAction(g, a, { type: 'tap', cardId: pile.id, n: 2 });
+  assert.deepEqual(pile.pile, { able: 5, tapped: 3, sick: 0 });
+  E.applyAction(g, a, { type: 'pileMove', cardId: pile.id, from: 'tapped', to: 'sick', n: 1 });
+  E.applyAction(g, a, { type: 'clone', cardId: pile.id, count: 4, pileState: 'tapped' });
+  assert.deepEqual(pile.pile, { able: 5, tapped: 6, sick: 1 });
+  // a counter on one token splits it out
+  E.applyAction(g, a, { type: 'cardCounter', cardId: pile.id, name: '+1/+1', delta: 1 });
+  assert.equal(soldiers().length, 2);
+  assert.equal(pile.pile.able, 4);
+  // combat: 3 of the 4 able attack; blocking pops one out
+  E.applyAction(g, a, { type: 'combatStart' });
+  E.applyAction(g, a, { type: 'declareAttack', cardId: pile.id, target: { kind: 'player', id: b.id }, count: 3 });
+  assert.equal(E.viewFor(g, a.id).combat.attacks[0].dmg, 3);
+  const bear = g.cards[b.zones.hand[0]];
+  E.applyAction(g, b, { type: 'move', cardId: bear.id, to: 'battlefield' });
+  E.applyAction(g, b, { type: 'block', attackId: g.combat.attacks[0].id, cardId: bear.id });
+  assert.equal(g.combat.attacks.length, 2);
+  assert.equal(g.combat.attacks[0].count, 2);
+  assert.deepEqual(g.combat.attacks[1].blockers, [bear.id]);
+  E.applyAction(g, a, { type: 'combatDone' });
+  E.applyAction(g, b, { type: 'combatDone' });
+  assert.deepEqual(pile.pile, { able: 1, tapped: 8, sick: 1 });
+  // next turn of a: prompts for tapped and sick
+  E.applyAction(g, a, { type: 'passTurn' });
+  E.applyAction(g, b, { type: 'passTurn' });
+  assert.deepEqual(pile.pilePrompt, { tapped: true, sick: true });
+  E.applyAction(g, a, { type: 'pilePrompt', cardId: pile.id, which: 'tapped', yes: true });
+  assert.equal(pile.pile.able, 9);
+});
+
+test('station / counter effects, reminders, highlights, RNG, peek to bottom', () => {
+  const { g, ps } = started(2, [{ name: 'Bear', qty: 30, typeLine: 'Creature — Bear', pt: '2/2' }]);
+  const a = ps[0];
+  E.applyAction(g, a, { type: 'createToken', name: 'Ship', typeLine: 'Token Artifact — Spacecraft' });
+  const ship = Object.values(g.cards).find((c) => c.name === 'Ship');
+  E.applyAction(g, a, { type: 'setEffects', cardId: ship.id, effects: [
+    { kind: 'becomeCreature', p: 4, t: 5, ctrMin: 3, ctrName: 'charge' },
+    { kind: 'keyword', who: 'self', keyword: 'flying', ctrMin: 3, ctrName: 'charge' },
+    { kind: 'reminder', text: 'At the beginning of combat, put a +1/+1 counter on target artifact.', ctrMin: 1 },
+    { kind: 'forEach', who: 'self', p: 1, t: 0, where: 'thisCounters', count: 'charge' },
+  ] });
+  let st = E.computeStats(g)[ship.id];
+  assert.ok(!st || !st.creature);
+  E.applyAction(g, a, { type: 'cardCounter', cardId: ship.id, name: 'charge', delta: 3 });
+  st = E.computeStats(g)[ship.id];
+  assert.ok(st.creature);
+  assert.equal(st.total, '7/5');
+  assert.equal(st.reminders.length, 1);
+  assert.ok(E.cardKeywords(g, ship).has('flying'));
+  // highlight toggles per player and clears when the card moves
+  E.applyAction(g, ps[1], { type: 'highlight', cardId: ship.id });
+  E.applyAction(g, a, { type: 'highlight', cardId: ship.id });
+  assert.equal(ship.hl.length, 2);
+  E.applyAction(g, a, { type: 'highlight', cardId: ship.id });
+  assert.deepEqual(ship.hl, [ps[1].id]);
+  // RNG
+  E.applyAction(g, a, { type: 'rng', min: 3, max: 5 });
+  const d = Object.values(g.dice).find((x) => x.kind === 'rng');
+  assert.ok(d.value >= 3 && d.value <= 5);
+  assert.ok(g.log[g.log.length - 1].showAt > Date.now());
+  // peek 3 -> two to the bottom
+  const top = a.zones.library.slice(0, 3);
+  E.applyAction(g, a, { type: 'libraryBottom', cardIds: top.slice(1) });
+  assert.equal(a.zones.library[0], top[0]);
+  assert.deepEqual(a.zones.library.slice(-2).sort(), top.slice(1).sort());
+  // take one card out of a reveal
+  E.applyAction(g, a, { type: 'revealX', n: 3 });
+  const r0 = g.reveal.ids[0];
+  E.applyAction(g, a, { type: 'move', cardId: r0, to: 'hand' });
+  assert.equal(g.reveal.ids.length, 2);
+});
+
+test('a card\'s own "enters with" counter is applied once, not twice', () => {
+  const { g, ps } = started(2, [{ name: 'Grower', qty: 30, typeLine: 'Creature — Elf', pt: '1/1', effects: [{ kind: 'etb', who: 'self', n: 1, counter: '+1/+1' }, { kind: 'keyword', who: 'self', keyword: 'ward 2' }] }]);
+  const a = ps[0];
+  const c = g.cards[a.zones.hand[0]];
+  E.applyAction(g, a, { type: 'move', cardId: c.id, to: 'battlefield' });
+  assert.equal(c.counters['+1/+1'], 1);
+  assert.equal(E.computeStats(g)[c.id].total, '2/2');
+  assert.equal(E.computeStats(g)[c.id].keywords.filter((k) => /ward/.test(k.keyword)).length, 1);
+});

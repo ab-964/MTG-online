@@ -20,6 +20,7 @@
   const large = (url) => (url ? url.replace('/normal/', '/large/') : url);
   const NAME_KEY = 'mtgtt.name';
   const DECKS_KEY = 'mtgtt.decks';
+  const FX_KEY = 'mtgtt.cardEffects';
   const LAYOUT_KEY = 'mtgtt.layout';
   const VIEW_KEY = 'mtgtt.boardView';
   const BOLT = '<svg viewBox="0 0 16 16" class="ic"><path d="M9.5 1 3 9h4l-1 6 6.5-8h-4z" fill="currentColor"/></svg>';
@@ -837,7 +838,14 @@
       last = 0;
     }
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    const now = Date.now() + clockOffset;
     for (const e of entries) {
+      if (e.id > last && e.showAt && e.showAt > now) {
+        // a roll: wait until its animation has finished (later lines wait too, to keep the order)
+        clearTimeout(log._wait);
+        log._wait = setTimeout(() => renderLog(log), Math.min(8000, e.showAt - now + 30));
+        break;
+      }
       const sig = JSON.stringify(e.reactions || {});
       if (e.id <= last) {
         // reactions can change on lines already shown
@@ -925,6 +933,25 @@
     return html;
   }
 
+  const PILE_LABEL = { able: 'Able', tapped: 'Tapped', sick: "Can't tap" };
+  /** A token pile: count, the three groups, and start-of-turn questions. */
+  function pileHTML(c) {
+    if (!c.pile) return '';
+    const total = c.pile.able + c.pile.tapped + c.pile.sick;
+    const segs = ['able', 'tapped', 'sick']
+      .map((k) => `<button class="pseg ${k} ${c.pile[k] ? '' : 'zero'}" data-pseg="${k}" data-card="${c.id}" title="${PILE_LABEL[k]}: ${c.pile[k]}">${c.pile[k]}</button>`)
+      .join('');
+    let ask = '';
+    const pp = c.pilePrompt;
+    if (pp && c.zp === (S && S.you)) {
+      const q = pp.tapped && c.pile.tapped ? 'tapped' : pp.sick && c.pile.sick ? 'sick' : null;
+      if (q)
+        ask = `<div class="pask"><span>${q === 'tapped' ? `Untap ${c.pile.tapped}?` : `${c.pile.sick} can tap now?`}</span>
+          <button data-pp="${q}" data-card="${c.id}" data-yes="1">Yes</button><button data-pp="${q}" data-card="${c.id}" data-yes="">No</button></div>`;
+    }
+    return `<div class="pcount">×${total}</div><div class="psegs">${segs}</div>${ask}`;
+  }
+
   function cardHTML(c, ctx) {
     return `<div class="card" data-id="${esc(c.id)}" data-ctx="${ctx}">${cardInner(c)}</div>`;
   }
@@ -949,7 +976,15 @@
     const ci = S && S.combat ? combatInfo() : null;
     el.classList.toggle('attacking', ctx === 'bf' && !!ci && ci.attacking.has(c.id));
     el.classList.toggle('blocking', ctx === 'bf' && !!ci && ci.blocking.has(c.id));
-    const inner = cardInner(c);
+    const hl = (c.hl || []).map((id) => (playerById(id) || {}).color).filter(Boolean);
+    el.classList.toggle('hl', hl.length > 0);
+    if (hl.length) {
+      // one colour = a full ring; more players split it into halves / quarters
+      const step = 100 / hl.length;
+      el.style.setProperty('--hlbg', hl.length === 1 ? hl[0] : `conic-gradient(${hl.map((col, i) => `${col} ${i * step}% ${(i + 1) * step}%`).join(', ')})`);
+    } else el.style.removeProperty('--hlbg');
+    el.classList.toggle('is-pile', !!c.pile);
+    const inner = cardInner(c) + (c.pile && ctx !== 'avail' ? pileHTML(c) : '');
     if (el._sig !== inner) {
       el.innerHTML = inner;
       el._sig = inner;
@@ -985,12 +1020,15 @@
     const st = c.stats;
     if (st && st.total) {
       rows.push(`<div class="pt-total">${esc(st.total)}${st.parts.length ? ` <span class="muted">(printed ${esc(st.base)})</span>` : ''}</div>`);
-      for (const part of st.parts) rows.push(`<div class="small">${sign(part.p)}/${sign(part.t)} <span class="muted">${esc(part.src)}</span></div>`);
+      for (const part of st.parts) rows.push(`<div class="small">${sign(part.p)}/${sign(part.t)} <span class="muted">${esc(part.src === c.name ? 'its own effect' : part.src)}</span></div>`);
     }
     const ctr = Object.entries(c.counters || {});
     if (ctr.length) rows.push(`<div class="sect-title">Counters</div>${ctr.map(([k, v]) => `<div class="small">${esc(counterLabel(k, v))}${k === '+1/+1' || k === '-1/-1' ? '' : ''}</div>`).join('')}`);
-    if (st && st.keywords && st.keywords.length)
-      rows.push(`<div class="sect-title">Has</div>${st.keywords.map((k) => `<div class="small"><b>${esc(k.keyword)}</b> <span class="muted">from ${esc(k.src)}</span></div>`).join('')}`);
+    // keywords from OTHER cards (its own ones are listed under "This card's effects")
+    const ownName = c.name;
+    const given = st && st.keywords ? st.keywords.filter((k) => k.src !== ownName) : [];
+    if (given.length) rows.push(`<div class="sect-title">Has</div>${given.map((k) => `<div class="small"><b>${esc(k.keyword)}</b> <span class="muted">from ${esc(k.src)}</span></div>`).join('')}`);
+    if (st && st.reminders && st.reminders.length) rows.push(`<div class="sect-title">Remember</div>${st.reminders.map((r) => `<div class="small">⚑ ${esc(r)}</div>`).join('')}`);
     if (c.attachedTo && S.cards[c.attachedTo]) rows.push(`<div class="small">Attached to <b>${esc(S.cards[c.attachedTo].name)}</b></div>`);
     const att = Object.values(S.cards).filter((x) => x.attachedTo === c.id);
     if (att.length) rows.push(`<div class="small">Attached: ${att.map((x) => `<b>${esc(x.name)}</b>`).join(', ')}</div>`);
@@ -1107,9 +1145,63 @@
   const animating = new Set();
 
   const DEFAULT_FELT = '#1a2a24';
-  const dieColor = (p) => (p && p.bfColor) || DEFAULT_FELT;
+  const dieColor = (p) => (p && p.color) || '#d6a531';
+  /** Black or white numbers, whichever reads better on the die colour. */
+  function inkFor(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return '#111';
+    const n = parseInt(m[1], 16);
+    const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#111' : '#fff';
+  }
+  function rngEl(d, el, pid) {
+    if (!el || !el.classList.contains('rngchip')) {
+      el = document.createElement('div');
+      el.className = 'die rngchip';
+      el.innerHTML = '<span class="rmin"></span><span class="dn"></span><span class="rmax"></span>';
+    }
+    el.dataset.die = d.id;
+    el.dataset.pid = pid;
+    el.classList.toggle('mine', d.owner === S.you);
+    const col = dieColor(playerById(d.owner));
+    el.style.setProperty('--dc', col);
+    el.style.setProperty('--dn', inkFor(col));
+    el.style.left = `${d.x}px`;
+    el.style.top = `${d.y}px`;
+    el.querySelector('.rmin').textContent = d.min;
+    el.querySelector('.rmax').textContent = d.max;
+    const num = el.querySelector('.dn');
+    if (diceSeen[d.id] !== d.seq) {
+      diceSeen[d.id] = d.seq;
+      if (!firstState && !document.hidden) {
+        // a quick rolling flicker before the result shows
+        animating.add(`bf:${d.id}`);
+        el.classList.add('rolling');
+        const t0 = performance.now();
+        const tick = () => {
+          const t = performance.now() - t0;
+          if (t < 1400) {
+            num.textContent = String(d.min + Math.floor(Math.random() * (d.max - d.min + 1)));
+            setTimeout(tick, 40 + t / 12);
+          } else {
+            num.textContent = String(d.value);
+            el.classList.remove('rolling');
+            el.classList.add('landed');
+            setTimeout(() => el.classList.remove('landed'), 600);
+            animating.delete(`bf:${d.id}`);
+          }
+        };
+        tick();
+        return el;
+      }
+    }
+    if (!animating.has(`bf:${d.id}`)) num.textContent = String(d.value);
+    return el;
+  }
+
   function dieEl(d, el, pid) {
-    if (!el || !el.classList.contains('die')) {
+    if (d && d.kind === 'rng') return rngEl(d, el, pid);
+    if (!el || !el.classList.contains('die') || el.classList.contains('rngchip')) {
       el = document.createElement('div');
       el.className = 'die';
       el.innerHTML = `${D20_SVG}<span class="dn"></span>`;
@@ -1119,6 +1211,7 @@
     el.dataset.pid = pid;
     el.classList.toggle('mine', d.owner === S.you);
     el.style.setProperty('--dc', dieColor(playerById(d.owner)));
+    el.style.setProperty('--dn', inkFor(dieColor(playerById(d.owner))));
     if (d.seq && diceSeen[d.id] !== d.seq) {
       diceSeen[d.id] = d.seq;
       if (!firstState) {
@@ -1304,6 +1397,7 @@
         tray.appendChild(el);
       }
       el.style.setProperty('--dc', dieColor(p));
+      el.style.setProperty('--dn', inkFor(dieColor(p)));
       el.querySelector('.dname').textContent = p ? (id === S.you ? 'You' : p.name) : '?';
       const anim = st.anims[id];
       const can = st.stage === 'roll' && st.eligible.includes(id);
@@ -1445,7 +1539,7 @@
       )
       .join('');
     const blockSec = `<div class="cb-blockers">${blockers || `<div class="cb-noblock">${iDefend ? 'drop a blocker' : 'unblocked'}</div>`}</div>`;
-    const attSec = `<div class="cb-att">${att ? cardHTML(att, 'combat') : ''}${iAttack ? `<button class="btn tiny cb-x" data-cb="unattack" data-at="${at.id}" title="Stop attacking">✕</button>` : ''}</div>`;
+    const attSec = `<div class="cb-att">${att ? cardHTML(att, 'combat') : ''}${att && att.pile ? `<span class="cb-count">${at.count || 1}×</span>` : ''}${iAttack ? `<button class="btn tiny cb-x" data-cb="unattack" data-at="${at.id}" title="Stop attacking">✕</button>` : ''}</div>`;
     return `<div class="cb-col" data-drop="block" data-attack="${at.id}">
       <div class="cb-dmg" title="Damage if it connects">${at.dmg == null ? '?' : at.dmg}</div>
       ${mods ? `<div class="cb-mods">${mods}</div>` : ''}
@@ -1485,6 +1579,9 @@
     return { html, playerTotal: total(atFor(targets[0])) };
   }
 
+  /** Printed creatures, and things an effect has made a creature (Spacecraft). */
+  const isCreatureNow = (c) => !!c && (/\bCreature\b/.test((c.flipped && c.backTypeLine) || c.typeLine || '') || !!(c.stats && c.stats.creature));
+
   /** Creatures you could still attack or block with (computer overlay's bottom row). */
   function combatAvailable() {
     const cb = S.combat;
@@ -1494,7 +1591,7 @@
     const defending = cb.attacks.some((a) => a.defender === S.you);
     if (!iAttack && !defending) return [];
     const busy = new Set(iAttack ? cb.attacks.map((a) => a.cardId) : cb.attacks.flatMap((a) => a.blockers));
-    return mine.zones.battlefield.map((id) => S.cards[id]).filter((c) => c && !c.hidden && /\bCreature\b/.test(c.typeLine || '') && !c.tapped && !busy.has(c.id));
+    return mine.zones.battlefield.map((id) => S.cards[id]).filter((c) => c && !c.hidden && isCreatureNow(c) && !c.tapped && !busy.has(c.id) && (!c.pile || c.pile.able > 0));
   }
 
   function combatBarHTML(playerTotal) {
@@ -1698,7 +1795,14 @@
     if (!cb || !c || c.zone !== 'battlefield') return false;
     if (t.dataset.drop === 'attack') {
       if (cb.attacker !== S.you) return toast('Drop your creature on an attacker\'s column to block it.'), true;
-      act({ type: 'declareAttack', cardId: c.id, target: { kind: t.dataset.tkind, id: t.dataset.tid } });
+      const target = { kind: t.dataset.tkind, id: t.dataset.tid };
+      if (c.pile) {
+        askNumber(`How many ${c.name} attack? (${c.pile.able} can)`, c.pile.able).then((n) => {
+          if (n) act({ type: 'declareAttack', cardId: c.id, target, count: n });
+        });
+        return true;
+      }
+      act({ type: 'declareAttack', cardId: c.id, target });
       return true;
     }
     if (t.dataset.drop === 'block') {
@@ -1783,10 +1887,11 @@
     let delta = 0;
     const counters = Object.entries(p.counters || {});
     const cmds = S.format === 'commander' ? Object.values(S.cards).filter((c) => c.isCommander && c.owner !== pid && !c.isToken) : [];
+    const top = Math.max(2 * p.life, p.life + 10, 20);
     dialog({
       title: `${p.id === S.you ? 'Your' : `${p.name}'s`} life`,
-      body: `<div class="lf-now"><span class="lf-old">${p.life}</span><span class="lf-arrow">→</span><b class="lf-new">${p.life}</b><span class="lf-desc muted"></span></div>
-        <div class="lf-slide"><span class="muted small">gain</span><input type="range" min="-20" max="20" step="1" value="0" class="lf-range"><span class="muted small">damage</span></div>
+      body: `<div class="lf-now"><span class="lf-old">${p.life}</span><span class="lf-arrow">→</span><input type="number" class="lf-type" value="${p.life}" title="Type the new life total"><span class="lf-desc muted"></span></div>
+        <div class="lf-slide"><span class="muted small">0</span><input type="range" min="${Math.min(0, p.life)}" max="${top}" step="1" value="${p.life}" class="lf-range"><span class="muted small">${top}</span></div>
         <div class="row gap lf-btns"><button class="btn" data-lf="-1">−1</button><button class="btn" data-lf="1">+1</button></div>
         <p class="muted small" style="margin:0">Closes and applies when you click outside or press Done.</p>
         ${counters.length || cmds.length ? '<div class="sect-title">Counters &amp; commander damage</div>' : ''}
@@ -1803,15 +1908,23 @@
       onMount(root) {
         root.classList.add('life-modal');
         const range = root.querySelector('.lf-range');
-        const draw = () => {
-          root.querySelector('.lf-new').textContent = String(p.life + delta);
-          root.querySelector('.lf-desc').textContent = delta < 0 ? `${-delta} damage` : delta > 0 ? `gain ${delta}` : '';
-          range.value = String(clamp(-delta, -20, 20));
+        const typed = root.querySelector('.lf-type');
+        const draw = (skipTyped) => {
+          if (!skipTyped) typed.value = String(p.life + delta);
+          root.querySelector('.lf-desc').textContent = delta < 0 ? `lose ${-delta}` : delta > 0 ? `gain ${delta}` : '';
+          range.value = String(p.life + delta);
         };
         range.addEventListener('input', () => {
-          delta = -Number(range.value);
+          delta = Number(range.value) - p.life;
           draw();
         });
+        typed.addEventListener('input', () => {
+          const v = Number.parseInt(typed.value, 10);
+          if (!Number.isFinite(v)) return;
+          delta = v - p.life;
+          draw(true);
+        });
+        typed.dataset.noenter = '';
         root.addEventListener('click', async (e) => {
           const b = e.target.closest('button');
           if (!b) return;
@@ -2004,12 +2117,96 @@
     return el ? el.closest('[data-drop]') : null;
   }
 
+  let pileCtx = null; // which group of a pile was right-clicked
+  document.addEventListener(
+    'contextmenu',
+    (e) => {
+      const seg = e.target.closest('[data-pseg]');
+      pileCtx = seg ? seg.dataset.pseg : null;
+    },
+    true,
+  );
+  document.addEventListener('click', (e) => {
+    const pp = e.target.closest('[data-pp]');
+    if (pp) {
+      e.stopPropagation();
+      return act({ type: 'pilePrompt', cardId: pp.dataset.card, which: pp.dataset.pp, yes: !!pp.dataset.yes });
+    }
+    const seg = e.target.closest('[data-pseg]');
+    if (seg) {
+      e.stopPropagation();
+      const c = getCard(seg.dataset.card);
+      if (c && c.pile) pileMoveDialog(c, seg.dataset.pseg);
+    }
+  });
+
+  /** Move tokens between a pile's groups ("move to tapped" with a ticker for how many). */
+  async function pileMoveDialog(c, from = 'able', to = null) {
+    if (!to) to = from === 'tapped' ? 'able' : 'tapped';
+    const opts = (sel) => ['able', 'tapped', 'sick'].map((k) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${PILE_LABEL[k]} (${c.pile[k]})</option>`).join('');
+    const { value, root } = await dialog({
+      title: `${c.name} pile`,
+      body: `<div class="row gap pm-row"><label class="form">Move from <select id="pm-from">${opts(from)}</select></label>
+          <label class="form">to <select id="pm-to">${opts(to)}</select></label></div>
+        <div class="row gap pm-row"><button class="btn" data-pm="-1">−</button><input id="pm-n" type="number" min="1" value="1" style="width:80px;text-align:center"><button class="btn" data-pm="1">+</button>
+          <button class="btn small" data-pm="all">all</button></div>`,
+      buttons: [{ label: 'Cancel', value: null }, { label: 'Move', value: 'ok', primary: true }],
+      onMount(r) {
+        const n = r.querySelector('#pm-n');
+        r.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-pm]');
+          if (!b) return;
+          const max = c.pile[r.querySelector('#pm-from').value];
+          n.value = String(b.dataset.pm === 'all' ? max : clamp((Number(n.value) || 0) + Number(b.dataset.pm), 1, Math.max(1, max)));
+        });
+      },
+    });
+    if (value !== 'ok') return;
+    act({ type: 'pileMove', cardId: c.id, from: root.querySelector('#pm-from').value, to: root.querySelector('#pm-to').value, n: Number(root.querySelector('#pm-n').value) || 1 });
+  }
+
+  /** "Create token copies" — piles also ask which group the new tokens join. */
+  async function copiesDialog(c, state) {
+    const st = state || 'sick';
+    const { value, root } = await dialog({
+      title: `Token copies of ${c.name}`,
+      body: `<div class="row gap"><button class="btn" data-cp="-1">−</button><input id="cp-n" type="number" min="1" value="1" style="width:80px;text-align:center"><button class="btn" data-cp="1">+</button></div>
+        ${c.pile ? `<label class="form">They join <select id="cp-state">${['able', 'tapped', 'sick'].map((k) => `<option value="${k}" ${k === st ? 'selected' : ''}>${PILE_LABEL[k]}</option>`).join('')}</select></label>
+          <p class="muted small" style="margin:0">Enters tapped → Tapped. Has haste → Able. Otherwise creatures → Can't tap.</p>` : ''}`,
+      buttons: [{ label: 'Cancel', value: null }, { label: 'Create', value: 'ok', primary: true }],
+      onMount(r) {
+        const n = r.querySelector('#cp-n');
+        r.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-cp]');
+          if (b) n.value = String(Math.max(1, (Number(n.value) || 1) + Number(b.dataset.cp)));
+        });
+      },
+    });
+    if (value !== 'ok') return;
+    const n = Number.parseInt(root.querySelector('#cp-n').value, 10) || 1;
+    act({ type: 'clone', cardId: c.id, count: n, ...(c.pile ? { pileState: root.querySelector('#cp-state').value } : {}) });
+  }
+
+  // middle-click a card to highlight it (targeting) in your colour
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 1 || !S) return;
+    const el = e.target.closest('.card[data-id]');
+    if (!el) return;
+    e.preventDefault();
+    const c = getCard(el.dataset.id);
+    if (c && !c.offstage) act({ type: 'highlight', cardId: c.id });
+  });
+  document.addEventListener('auxclick', (e) => {
+    if (e.button === 1 && e.target.closest('.card[data-id]')) e.preventDefault();
+  });
+
   document.addEventListener('pointerdown', (e) => {
     if (U.phone || e.button !== 0 || $('#game').hidden) return;
     hideMenu(e);
     const dieE = e.target.closest('.bf .die');
     if (dieE) return onDieDown(e, dieE);
     const el = e.target.closest('.card[data-id]');
+    if (e.target.closest('[data-pp], [data-pseg]')) return;
     if (el && !el.closest('.token-results') && !el.closest('.modal')) {
       if (mode) return;
       const c = getCard(el.dataset.id);
@@ -2463,7 +2660,7 @@
       if (!isLandCard(c)) items.push({ label: 'Put straight onto the battlefield', fn: () => playFromHand(c, 'battlefield') });
     }
     if (onBf) {
-      items.push({ label: c.tapped ? 'Untap  (T)' : 'Tap  (T)', fn: () => act({ type: 'tap', cardId: c.id }) });
+      if (!c.pile) items.push({ label: c.tapped ? 'Untap  (T)' : 'Tap  (T)', fn: () => act({ type: 'tap', cardId: c.id }) });
       items.push({ label: 'Counters…', fn: () => countersDialog(c.id) });
       items.push({ label: 'Power/toughness bonus…', fn: () => ptDialog(c) });
       if (c.backImg) items.push({ label: 'Transform / flip  (F)', fn: () => act({ type: 'flip', cardId: c.id }) });
@@ -2471,14 +2668,23 @@
       if (c.attachedTo) items.push({ label: 'Unattach', fn: () => act({ type: 'unattach', cardId: c.id }) });
       else items.push({ label: 'Attach to…', fn: () => startAttach(c) });
       items.push({ label: c.note ? 'Edit note…' : 'Add note…', fn: () => noteDialog(c) });
-      if (!c.hidden)
+      if (!c.hidden) {
+        const ctxState = pileCtx;
+        items.push({ label: 'Create token copies…', fn: () => copiesDialog(c, ctxState) });
+      }
+      if (c.pile) {
+        const ctxState = pileCtx || 'able';
+        items.splice(1, 0, { header: `Pile of ${c.pile.able + c.pile.tapped + c.pile.sick}: ${c.pile.able} able · ${c.pile.tapped} tapped · ${c.pile.sick} can't tap` });
+        items.push({ label: 'Move between groups…', fn: () => pileMoveDialog(c, ctxState) });
         items.push({
-          label: 'Create token copies…',
+          label: 'Tap X…',
           fn: async () => {
-            const n = await askNumber(`How many token copies of ${c.name}?`, 1);
-            if (n) act({ type: 'clone', cardId: c.id, count: n });
+            const n = await askNumber(`Tap how many ${c.name}?`, 1);
+            if (n) act({ type: 'tap', cardId: c.id, tapped: true, n });
           },
         });
+        items.push({ label: 'Take one out of the pile', fn: () => act({ type: 'pileSplit', cardId: c.id, from: ctxState, n: 1 }) });
+      } else if (c.isToken && !c.hidden) items.push({ label: 'Make pile (gathers identical tokens)', fn: () => act({ type: 'makePile', cardId: c.id }) });
       if (U.phone)
         for (const p of S.players)
           if (p.id !== c.zp) items.push({ label: `Give control to ${p.name}`, fn: () => act({ type: 'move', cardId: c.id, to: 'battlefield', playerId: p.id }) });
@@ -2487,6 +2693,8 @@
     }
     if (!c.hidden && c.zone !== 'library') items.push({ label: 'Effects…', fn: () => effectsDialog(c) });
     if (!c.hidden && c.zone !== 'library') items.push({ label: 'Edit card info…', fn: () => editCardDialog(c) });
+    if (['battlefield', 'stack', 'reveal'].includes(c.zone))
+      items.splice(1, 0, { label: (c.hl || []).includes(S.you) ? `Remove highlight${U.phone ? '' : '  (middle-click)'}` : `Highlight${U.phone ? '' : '  (middle-click)'}`, fn: () => act({ type: 'highlight', cardId: c.id }) });
     if (c.isToken && !c.hidden) {
       items.push({ label: 'Upload a picture…', fn: () => uploadTokenPicture(c) });
       if (c.img && c.img.startsWith('data:')) items.push({ label: 'Remove uploaded picture', fn: () => act({ type: 'setTokenImage', cardId: c.id, upload: null }) });
@@ -2501,7 +2709,7 @@
     const mv = (label, to, extra = {}) => ({ label, fn: () => act({ type: 'move', cardId: c.id, to, ...extra }) });
     // On a computer you drag cards to the battlefield, hand, stack, graveyard, exile and library,
     // so only the moves dragging can't do are listed. Phones keep the full list.
-    const full = U.phone;
+    const full = U.phone || c.zone === 'reveal';
     if (!onBf && full) items.push(mv('Battlefield', 'battlefield', { playerId: S.you }));
     if (ctx === 'hand') items.push(mv('Battlefield face down', 'battlefield', { playerId: S.you, faceDown: true }));
     if (c.zone !== 'stack' && full) items.push(mv('Stack', 'stack'));
@@ -2546,6 +2754,33 @@
       loyalty: root.querySelector('#ec-loy').value,
       oracle: root.querySelector('#ec-text').value,
     });
+  }
+
+  async function rngDialog() {
+    const last = Store.get('mtgtt.rng') || { min: 1, max: 6 };
+    const { value, root } = await dialog({
+      title: 'Random number',
+      body: `<div class="row gap"><label class="form">Min <input id="rng-min" type="number" value="${last.min}" style="width:90px"></label>
+        <label class="form">Max <input id="rng-max" type="number" value="${last.max}" style="width:90px"></label></div>
+        <div class="row gap">${[[1, 4], [1, 6], [1, 8], [1, 10], [1, 12], [1, 100]].map(([a, b]) => `<button class="btn small" data-rq="${a},${b}">d${b}</button>`).join('')}</div>`,
+      buttons: [{ label: 'Cancel', value: null }, { label: 'Roll', value: 'ok', primary: true }],
+      onMount(r) {
+        r.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-rq]');
+          if (!b) return;
+          const [a, m] = b.dataset.rq.split(',');
+          r.querySelector('#rng-min').value = a;
+          r.querySelector('#rng-max').value = m;
+        });
+      },
+    });
+    if (value !== 'ok') return;
+    const min = Number.parseInt(root.querySelector('#rng-min').value, 10);
+    const max = Number.parseInt(root.querySelector('#rng-max').value, 10);
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return toast('Enter a min and a max.', 'error');
+    Store.set('mtgtt.rng', { min, max });
+    if (U.phone && window.MTGPhone && window.MTGPhone.showMine) window.MTGPhone.showMine();
+    act({ type: 'rng', min, max, hint: viewCenter(S.you) || undefined });
   }
 
   async function taxDialog(c) {
@@ -2637,6 +2872,11 @@
       box.className = 'reveal';
       document.body.appendChild(box);
       box.addEventListener('click', (e) => {
+        const ce = e.target.closest('.card[data-id]');
+        if (ce && S.reveal && S.reveal.pid === S.you) {
+          const c = getCard(ce.dataset.id);
+          if (c) return showMenu(cardMenu(c, 'reveal'), e.clientX, e.clientY);
+        }
         const b = e.target.closest('[data-rv]');
         if (b) b.parentElement.querySelectorAll('[data-rv]').forEach((x) => x.classList.toggle('on', x === b));
         if (e.target.closest('.rv-go')) {
@@ -2659,7 +2899,7 @@
         mine
           ? `<div class="rv-choose">${rv.found ? '<div class="grp" data-grp="found"><span>Found card →</span><button class="btn small on" data-rv="hand">Hand</button><button class="btn small" data-rv="battlefield">Battlefield</button><button class="btn small" data-rv="top">Top of library</button></div>' : ''}
             <div class="grp" data-grp="rest"><span>${isX ? 'They go →' : 'The rest →'}</span>${isX ? '<button class="btn small on" data-rv="top">Back on top</button><button class="btn small" data-rv="hand">Hand</button>' : ''}<button class="btn small ${isX ? '' : 'on'}" data-rv="bottom">Bottom (random order)</button><button class="btn small" data-rv="graveyard">Graveyard</button><button class="btn small" data-rv="exile">Exile</button></div>
-            <button class="btn primary rv-go">Done</button></div>`
+            <button class="btn primary rv-go">Done</button><span class="muted small">Click a card to move just that one.</span></div>`
           : `<div class="muted small">Waiting for ${esc(who ? who.name : '?')} to decide where they go…</div>`
       }`;
   }
@@ -2876,13 +3116,15 @@
 
   const KIND_LABEL = {
     pt: 'Creatures get +X/+Y',
-    forEach: 'Creatures get +X/+Y for each… (Coat of Arms)',
-    etb: 'Creatures enter with extra counters / a type (Master Biomancer)',
+    forEach: 'Creatures get +X/+Y for each…',
+    etb: 'Creatures enter with extra counters / a type',
     keyword: 'Creatures have a keyword',
     type: 'Creatures are a type too',
+    becomeCreature: 'This becomes a creature (Spacecraft station)',
+    reminder: 'Reminder of an ability (shown on the card)',
   };
   const OP_OPTS = [['', 'any'], ['<=', 'at most'], ['=', 'exactly'], ['>=', 'at least']];
-  const EF_FIELDS = ['who', 'filter', 'p', 't', 'count', 'where', 'other', 'shares', 'n', 'nFrom', 'counter', 'keyword', 'typeAdd', 'color', 'mvOp', 'mv',
+  const EF_FIELDS = ['ctrMin', 'ctrName', 'text', 'who', 'filter', 'p', 't', 'count', 'where', 'other', 'shares', 'n', 'nFrom', 'counter', 'keyword', 'typeAdd', 'color', 'mvOp', 'mv',
     'kw', 'pOp', 'pN', 'tOp', 'tN', 'ckw', 'cpOp', 'cpN', 'ctOp', 'ctN'];
 
   function effectFormHTML(e) {
@@ -2927,6 +3169,7 @@
           ['opp', 'your opponents control'],
           ['all', 'on the battlefield'],
           ['yourGraveyard', 'in your graveyard'],
+          ['thisCounters', 'counter on THIS card (type = counter name, or "any")'],
         ]
           .map(([k, l]) => `<option value="${k}" ${e.where === k ? 'selected' : ''}>${l}</option>`)
           .join('')}</select></label>
@@ -2942,6 +3185,15 @@
       body += `${whoBlock}${extra}${stats('', 'Only ones with a keyword / power / toughness…')}<label class="form">Have <input data-f="keyword" value="${esc(e.keyword || '')}" placeholder="Flying, Trample, Haste…"></label>`;
     if (e.kind === 'type')
       body += `${whoBlock}${extra}${stats('', 'Only ones with a keyword / power / toughness…')}<label class="form">Are also a <input data-f="typeAdd" value="${esc(e.typeAdd || '')}" placeholder="e.g. Zombie, Elf"></label>`;
+    if (e.kind === 'becomeCreature')
+      body += `<label class="form">Base power / toughness ${pt}</label>
+        <p class="muted small" style="margin:0">Set the counters needed below (e.g. 8 charge counters for STATION 8+). Add a separate "keyword" effect with the same condition for its flying etc.</p>`;
+    if (e.kind === 'reminder')
+      body += `<label class="form">Ability text <textarea data-f="text" rows="3" placeholder="e.g. At the beginning of combat on your turn, put a +1/+1 counter on up to one other target artifact.">${esc(e.text || '')}</textarea></label>
+        <p class="muted small" style="margin:0">Shown on the card (and when hovering it) whenever it's active, so you remember to do it.</p>`;
+    body += `<div class="sect-title">Only while…</div>
+      <label class="form">this card has at least <span class="row gap"><input data-f="ctrMin" type="number" min="0" value="${e.ctrMin || ''}" placeholder="—" style="width:64px">
+        <input data-f="ctrName" value="${esc(e.ctrName || 'charge')}" style="width:110px"> counters <span class="muted small">(leave empty = always)</span></span></label>`;
     return body;
   }
 
@@ -3133,7 +3385,7 @@
     return Store.get(DECKS_KEY) || [];
   }
   function saveDecks(list) {
-    Store.set(DECKS_KEY, list.slice(0, 20));
+    return Store.set(DECKS_KEY, list.slice(0, 20));
   }
   function rememberDeck(deck) {
     const list = savedDecks().filter((d) => d.name !== deck.name);
@@ -3141,22 +3393,32 @@
     saveDecks(list);
   }
   /** Keep the saved copy of a deck in sync when effects are edited mid-game. */
+  /** Effects you set up are saved into every saved deck with that card, and into a per-card library. */
   function updateSavedDeckEffects(cardName, effects) {
-    const mine = me();
     const list = savedDecks();
     let changed = false;
-    for (const d of list) {
-      if (mine && mine.deckName && d.name !== mine.deckName) continue;
-      for (const c of d.cards) if (c.name === cardName) {
-        c.effects = effects;
-        changed = true;
-      }
-    }
-    if (changed) saveDecks(list);
+    for (const d of list)
+      for (const c of d.cards || [])
+        if (c.name === cardName) {
+          c.effects = effects;
+          changed = true;
+        }
+    if (changed && !saveDecks(list)) toast("Couldn't save the effects into your saved decks: this browser's storage is full. Delete old games in the lobby to make room.", 'error');
+    const lib = Store.get(FX_KEY) || {};
+    if (effects && effects.length) lib[cardName] = effects;
+    else delete lib[cardName];
+    Store.set(FX_KEY, lib);
+  }
+  /** Fill in effects from the per-card library for cards that have none. */
+  function withKnownEffects(deck) {
+    const lib = Store.get(FX_KEY) || {};
+    return { ...deck, cards: (deck.cards || []).map((c) => (c.effects && c.effects.length) || !lib[c.name] ? c : { ...c, effects: lib[c.name] }) };
   }
   /** Effects you already set up for a card in any of your saved decks. */
   function knownEffects(cardName) {
     for (const d of savedDecks()) for (const c of d.cards) if (c.name === cardName && c.effects && c.effects.length) return { effects: c.effects, deck: d.name };
+    const lib = Store.get(FX_KEY) || {};
+    if (lib[cardName] && lib[cardName].length) return { effects: lib[cardName], deck: 'your saved effects' };
     return null;
   }
 
@@ -3198,7 +3460,7 @@
         drawSaved();
 
         const load = async (deck) => {
-          const r = await act({ type: 'loadDeck', deck });
+          const r = await act({ type: 'loadDeck', deck: withKnownEffects(deck) });
           if (!r.error) {
             toast(`Loaded "${deck.name}". Click "Start game" when everyone is ready.`);
             close(null);
@@ -3436,6 +3698,9 @@
         <b>Counters</b><span>Right-click a permanent → Counters…: type numbers or use ± and press Save (✕ throws changes away). Permanents with counters show them when right-clicked.</span>
         <b>Combat</b><span>Click the Combat phase (or Combat). Drag creatures up from the bottom row onto the player or a planeswalker; defenders drag blockers onto a column. − / + zooms, <i>Modifiers</i> shows +X / ×N on every attacker, <i>View field</i> hides the screen for a moment. In All battlefields, <i>Per player</i> puts combat over each player's square. +X / ×N change a column's damage; everyone presses Done when ready.</span>
         <b>Reactions</b><span>Hover a chat or log line and click ☺︎ on the left.</span>
+        <b>Highlighting</b><span>Middle-click a card to highlight it in your colour (e.g. targets of your spell). Middle-click again to remove. Several players split the glow.</span>
+        <b>Token piles</b><span>Right-click a token → Make pile. The bar shows Able / Tapped / Can't tap: click a number to move tokens between them; clicking the card taps one. At the start of your turn the pile asks before untapping. Drag the pile into combat and choose how many attack.</span>
+        <b>Random</b><span>Random number between any min and max, rolled on your battlefield.</span>
         <b>GIFs</b><span>Drag a GIF file onto the log/chat (or paste one into the chat box). GIFs dragged straight from Giphy, Tenor or Imgur work too.</span>
         <b>Token pictures</b><span>When making your own token, "Add a picture…". Any token: right-click → Upload a picture….</span>
         <b>Land stacks</b><span>Drop a land or artifact onto another: bottom half = in front, top half = at the back, or onto a name bar to slot it in. Drag the front card to move the whole stack, drag a back card to re-order it, and wiggle a card while dragging to break it off. Settings can stack same-name ones automatically.</span>
@@ -3464,6 +3729,8 @@
       }
       if (r.error || !r.private) return closeViewer();
       setPrivate(r.private.cards);
+      // peeking: these exact cards stay in view; moving one away doesn't show the next card
+      if (zone === 'library' && count && pid === S.you) viewer.peekIds = r.private.cards.map((c) => c.id);
     }
     renderViewer();
   }
@@ -3490,7 +3757,8 @@
     if (viewer) {
       viewer.refreshing = false;
       if (r && r.private) {
-        setPrivate(r.private.cards);
+        const cards = viewer.peekIds ? r.private.cards.filter((c) => viewer.peekIds.includes(c.id)) : r.private.cards;
+        setPrivate(cards);
         drawViewerCards();
       }
     }
@@ -3515,7 +3783,7 @@
     let foot = '';
     if (viewer.zone === 'library' && mine) {
       foot = viewer.count
-        ? '<span class="muted small" style="flex:1">Top of library is first. Move cards where they go, or use Top/Bottom of library.</span><button class="btn" data-v="close">Done</button>'
+        ? '<span class="muted small" style="flex:1">Top of library is first. Move cards where they go, or use Top/Bottom of library.</span><button class="btn" data-v="bottom">Shuffle to bottom</button><button class="btn" data-v="close">Done</button>'
         : '<button class="btn primary" data-v="shuffle">Shuffle &amp; close</button><button class="btn" data-v="close">Close without shuffling</button>';
     } else if (viewer.zone === 'library') foot = '<button class="btn" data-v="close">Done</button>';
     if (!v.dataset.built || v.dataset.title !== title) {
@@ -3593,6 +3861,10 @@
   $('#viewer').addEventListener('click', (e) => {
     const b = e.target.closest('[data-v]');
     if (!b) return;
+    if (b.dataset.v === 'bottom' && viewer && viewer.cards) {
+      act({ type: 'libraryBottom', cardIds: viewer.cards.map((c) => c.id) });
+      return closeViewer();
+    }
     closeViewer(b.dataset.v === 'shuffle');
   });
 
@@ -3748,6 +4020,7 @@
   $('#btn-pass').addEventListener('click', () => act({ type: 'passTurn' }));
   $('#btn-token').addEventListener('click', () => tokenDialog(S.you));
   $('#btn-d20').addEventListener('click', () => act({ type: 'placeDie' }));
+  $('#btn-rng').addEventListener('click', rngDialog);
   $('#btn-prolif').addEventListener('click', startProliferate);
   $('#btn-combat').addEventListener('click', () => act({ type: 'combatStart' }));
   enableGifDrop($('#sidebar'));
@@ -3817,7 +4090,7 @@
     dieEl, animateDie, trackFlick, randomFlick, D20_SVG,
     leaveGame, copyInvite, startGameClick, playFromHand, resolveStack, isLandCard, handIndexAt, isEquipLike,
     paneLayout, fitTray, fitView, viewCenter, cardsBox, openCounterPanel, closeCounterPanel, libraryClick, revealDialog,
-    ICONS, enableGifDrop, combatCardW, stackDrop, stackInfo, makeWiggle, isStackable, lifeDialog, turnLabel, turnElapsed, dieColor, editCardDialog, taxDialog, winBanner,
+    ICONS, enableGifDrop, rngDialog, inkFor, isCreatureNow, pileMoveDialog, copiesDialog, combatCardW, stackDrop, stackInfo, makeWiggle, isStackable, lifeDialog, turnLabel, turnElapsed, dieColor, editCardDialog, taxDialog, winBanner,
     combatInfo, combatColumnHTML, combatTargetsHTML, combatBarHTML, combatDrop, combatDefenders, cardHTML, DEFAULT_Z, combatClick, setCombatDef, currentCombatDef, switchCombatDef,
   };
   window.MTGUI = U;

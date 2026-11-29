@@ -631,6 +631,16 @@
     $('#p-combat-bar').innerHTML = U.combatBarHTML(t.playerTotal);
   }
 
+  /** Attack with a creature; a token pile asks how many. */
+  async function attackWith(c, target) {
+    if (c.pile) {
+      const n = await U.askNumber(`How many ${c.name} attack? (${c.pile.able} can)`, c.pile.able);
+      if (n) U.act({ type: 'declareAttack', cardId: c.id, target, count: n });
+      return;
+    }
+    U.act({ type: 'declareAttack', cardId: c.id, target });
+  }
+
   /** Taps in the phone combat zone. */
   function onCombatTap(e) {
     const S = U.S;
@@ -644,7 +654,7 @@
     const myCreatures = (filter) =>
       U.me()
         .zones.battlefield.map((id) => S.cards[id])
-        .filter((c) => c && /\bCreature\b/.test(c.typeLine || '') && filter(c));
+        .filter((c) => c && U.isCreatureNow(c) && filter(c));
     const attacking = new Set(cb.attacks.map((a) => a.cardId));
     const blocking = new Set(cb.attacks.flatMap((a) => a.blockers));
     if (cardEl && col && cb.attacker === me) {
@@ -670,10 +680,10 @@
       }
     }
     if (target && cb.attacker === me) {
-      const list = myCreatures((c) => !c.tapped && !attacking.has(c.id));
+      const list = myCreatures((c) => !c.tapped && !attacking.has(c.id) && (!c.pile || c.pile.able > 0));
       const t = { kind: target.dataset.tkind, id: target.dataset.tid };
       return U.showMenu(
-        [{ header: 'Attack with…' }].concat(list.length ? list.map((c) => ({ label: c.name, fn: () => U.act({ type: 'declareAttack', cardId: c.id, target: t }) })) : [{ label: 'No untapped creatures', disabled: true, fn() {} }]),
+        [{ header: 'Attack with…' }].concat(list.length ? list.map((c) => ({ label: c.pile ? `${c.name} (pile: ${c.pile.able} can attack)` : c.name, fn: () => attackWith(c, t) })) : [{ label: 'No untapped creatures', disabled: true, fn() {} }]),
         0,
         0,
         {},
@@ -693,7 +703,7 @@
     if (S.format === 'commander' || card.isCommander) right.push(['command', 'Command']);
     let top = [];
     const cb = S.combat;
-    if (kind === 'perm' && cb && card.zp === S.you && /\bCreature\b/.test(card.typeLine || '')) {
+    if (kind === 'perm' && cb && card.zp === S.you && U.isCreatureNow(card)) {
       if (cb.attacker === S.you) top = U.combatDefenders().map((id) => [`attack:${id}`, `⚔ Attack ${(U.playerById(id) || {}).name || '?'}`]);
       else if (cb.attacks.some((a) => a.defender === S.you)) top = [['block', '🛡 Block…']];
     }
@@ -724,7 +734,7 @@
     if (!t) return false;
     const k = t.dataset.edge;
     const S = U.S;
-    if (k.startsWith('attack:')) U.act({ type: 'declareAttack', cardId: card.id, target: { kind: 'player', id: k.slice(7) } });
+    if (k.startsWith('attack:')) attackWith(card, { kind: 'player', id: k.slice(7) });
     else if (k === 'block') {
       const list = S.combat.attacks.filter((a) => a.defender === S.you);
       if (list.length === 1) U.act({ type: 'block', attackId: list[0].id, cardId: card.id });
@@ -775,6 +785,7 @@
         { label: 'Fit battlefield', icon: I.fit, fn: () => fitPhone(pid, false) },
         { sep: true },
         { label: 'Drop a d20 on my battlefield', icon: I.die, fn: () => { setView('bf'); U.act({ type: 'placeDie' }); } },
+        { label: 'Random number…', icon: I.die, fn: () => { setView('bf'); U.rngDialog(); } },
         { label: 'Create token…', icon: I.token, fn: () => U.tokenDialog(S.you) },
         { label: 'Proliferate…', icon: I.prolif, fn: () => { setView('bf'); U.startProliferate(); } },
         { label: 'Undo', icon: I.undo, fn: () => U.act({ type: 'undo' }) },
