@@ -535,9 +535,14 @@
 
   async function sleevesDialog(deck) {
     const sl = { backColor: '#2b3a67', inner: '', ...(deck.sleeve || {}) };
+    const cv = cover(deck);
+    const faceSrc = cv ? await cardSrc(cv) : null;
     const preview = async () => {
       const back = sl.backArt ? `background:#111 url('${esc(await srcFor(sl.backArt))}') center/cover` : `background:${esc(sl.backColor || '#2b3a67')}`;
-      return `<div class="sl-prev"><div class="sl-ring" style="background:${esc(sl.inner || 'transparent')}"></div><div class="sl-back" style="${back}"></div></div>`;
+      // face up: the inner sleeve shows as a thin border round the card. Face down: just the sleeve's back.
+      return `<div class="sl-prevs"><div class="sl-prev" title="Face up"><div class="sl-ring" style="background:${esc(sl.inner || 'transparent')}"></div>${faceSrc ? `<img class="sl-face" src="${esc(faceSrc)}" alt="">` : '<div class="sl-face"></div>'}</div>
+        <div class="sl-prev" title="Face down"><div class="sl-back" style="${back}"></div></div></div>
+        <div class="sl-cap muted small"><span>Face up</span><span>Back</span></div>`;
     };
     const { value } = await dialog({
       title: `Sleeves: ${deck.name}`,

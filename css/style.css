@@ -930,3 +930,11 @@ img[src*="drive.google.com/thumbnail"], img[src*="googleusercontent.com/d/"] {
 .card .back.sleeved, .pile .back.sleeved { border-radius: 3px; }
 .sl-ring { border-radius: 5px; }
 .sl-back { border-radius: 4px; }
+/* a sleeved card back is just the sleeve: no old card-back trim (border / gold inner line) */
+.card .back.sleeved, .pile .back.sleeved { border: 0 !important; box-shadow: none !important; }
+.sl-prevs { display: flex; gap: 14px; }
+.sl-prevs .sl-prev { width: 120px; height: 167px; margin: 6px; }
+.sl-face { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 6px; background: #333; box-shadow: 0 4px 12px rgba(0,0,0,.5); }
+.sl-cap { display: flex; gap: 14px; } .sl-cap span { width: 132px; text-align: center; }
+/* version number */
+.app-version { position: fixed; right: 8px; bottom: 4px; z-index: 900; font-size: 10px; color: rgba(255,255,255,.35); pointer-events: none; font-variant-numeric: tabular-nums; }
