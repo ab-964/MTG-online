@@ -266,6 +266,7 @@
       }
     });
     $('#btn-decks').onclick = () => window.MTGDecks && window.MTGDecks.open();
+    $('#btn-lobby-settings').onclick = lobbySettingsDialog;
     $('#restore-input').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       e.target.value = '';
@@ -453,6 +454,7 @@
     renderModeBanner();
     if (viewer) renderViewer();
     for (const fn of renderHooks) fn(S);
+    applyDefaults();
     checkWinner();
     checkDeath();
     tickTimers();
@@ -2250,6 +2252,17 @@
         offY = ((e.clientY - r.top) / r.height) * 140;
       }
       drag = { id: c.id, card: c, el, ctx: el.dataset.ctx, sx: e.clientX, sy: e.clientY, offX, offY, started: false, w: r.width, h: r.height };
+      if (drag.ctx === 'bf' && clickOpensMenu(c)) {
+        // hold-to-tap: holding still for a moment taps; a quick click opens the menu
+        const d0 = drag;
+        d0.holdTimer = setTimeout(() => {
+          if (drag !== d0 || d0.started) return;
+          d0.held = true;
+          el.classList.add('hold-flash');
+          setTimeout(() => el.classList.remove('hold-flash'), 250);
+          act({ type: 'tap', cardId: c.id });
+        }, holdMs());
+      }
       if (el.classList.contains('tapped')) {
         drag.w = r.height;
         drag.h = r.width;
@@ -2292,6 +2305,8 @@
     if (!drag) return;
     if (!drag.started) {
       if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6) return;
+      if (drag.held) return; // it was held to tap: don't also drag it
+      clearTimeout(drag.holdTimer);
       drag.started = true;
       hidePreview();
       document.body.style.userSelect = 'none';
@@ -2359,8 +2374,13 @@
     document.body.style.userSelect = '';
     if (lastHoverTarget) lastHoverTarget.classList.remove('drop-hover');
     lastHoverTarget = null;
+    clearTimeout(d.holdTimer);
     if (!d.started) {
-      if (d.ctx === 'bf') act({ type: 'tap', cardId: d.id });
+      if (d.held) return;
+      if (d.ctx === 'bf' && clickOpensMenu(d.card)) {
+        const c = getCard(d.id);
+        if (c) showMenu(cardMenu(c, 'bf'), e.clientX, e.clientY);
+      } else if (d.ctx === 'bf') act({ type: 'tap', cardId: d.id });
       else if (d.ctx === 'pile') {
         const pileEl = d.el.closest('[data-pile]');
         if (pileEl) openViewer(S.you, pileEl.dataset.pile);
@@ -2534,6 +2554,14 @@
     return act({ type: 'move', cardId: c.id, to: where });
   }
 
+  /* ------------------------------------------------------- hold to tap */
+
+  const HOLD_KEY = 'mtgtt.holdTap';
+  const holdTapOn = () => Store.get(HOLD_KEY) !== false;
+  const holdMs = () => clamp(Number(Store.get('mtgtt.holdMs')) || 170, 60, 600);
+  /** With hold-to-tap on, clicking a nonland card opens its menu (unless the card is set to "click taps"). */
+  const clickOpensMenu = (c) => !!c && holdTapOn() && !U.phone && !isLandCard(c) && !c.clickTap;
+
   function resolveStack(c, resolves) {
     if (!resolves) return act({ type: 'move', cardId: c.id, to: 'graveyard' });
     const permanent = isPermanentCard(c);
@@ -2544,16 +2572,98 @@
 
   document.addEventListener('pointerover', (e) => {
     if (U.phone || e.pointerType !== 'mouse' || drag) return;
+    if (e.target.closest('#pile-pop')) return keepPilePop();
     const el = e.target.closest('.card[data-id]');
     if (!el || el.closest('.drag-ghost')) return;
     hoveredId = el.dataset.id;
-    showPreview(getCard(el.dataset.id), e.clientX);
+    const c = getCard(el.dataset.id);
+    showPreview(c, e.clientX);
+    if (c && c.pile && el.dataset.ctx === 'bf') showPilePop(c, el);
+  });
+
+  /* ------------------------- token pile panel (pops up beside a pile) */
+
+  let pilePop = null; // { id, el, timer, n }
+  function pilePopHTML(c) {
+    const n = pilePop.n || 1;
+    const row = (k) => {
+      const to = ['able', 'tapped', 'sick'].filter((x) => x !== k);
+      return `<div class="pp-row ${k}"><span class="pp-lbl">${PILE_LABEL[k]}</span><b class="pp-n">${c.pile[k]}</b>${to
+        .map((t) => `<button class="btn tiny" data-pm2="${k}>${t}" ${c.pile[k] ? '' : 'disabled'}>→ ${PILE_LABEL[t]}</button>`)
+        .join('')}</div>`;
+    };
+    return `<div class="pp-head"><b>${esc(c.name)}</b> <span class="muted">×${c.pile.able + c.pile.tapped + c.pile.sick}</span></div>
+      <div class="pp-tick">Move <button class="btn tiny" data-pn="-1">−</button><b>${n}</b><button class="btn tiny" data-pn="1">+</button><button class="btn tiny" data-pn="all">all</button></div>
+      ${['able', 'tapped', 'sick'].map(row).join('')}
+      <div class="pp-foot"><button class="btn tiny" data-pcopy>Create copies…</button><button class="btn tiny" data-psplit>Take one out</button></div>`;
+  }
+  function showPilePop(c, el) {
+    let box = $('#pile-pop');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'pile-pop';
+      box.className = 'pile-pop';
+      document.body.appendChild(box);
+      box.addEventListener('pointerleave', () => hidePilePopSoon());
+      box.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b || !pilePop) return;
+        const cur = getCard(pilePop.id);
+        if (!cur || !cur.pile) return hidePilePop();
+        if (b.dataset.pn) {
+          const max = Math.max(cur.pile.able, cur.pile.tapped, cur.pile.sick, 1);
+          pilePop.n = b.dataset.pn === 'all' ? 999 : clamp((pilePop.n || 1) + Number(b.dataset.pn), 1, max);
+          return drawPilePop();
+        }
+        if (b.dataset.pm2) {
+          const [from, to] = b.dataset.pm2.split('>');
+          return act({ type: 'pileMove', cardId: cur.id, from, to, n: Math.min(pilePop.n || 1, cur.pile[from]) });
+        }
+        if (b.dataset.pcopy !== undefined) return copiesDialog(cur, 'sick');
+        if (b.dataset.psplit !== undefined) return act({ type: 'pileSplit', cardId: cur.id, n: 1 });
+      });
+    }
+    if (!pilePop || pilePop.id !== c.id) pilePop = { id: c.id, n: 1 };
+    pilePop.el = el;
+    keepPilePop();
+    drawPilePop();
+  }
+  function drawPilePop() {
+    const box = $('#pile-pop');
+    const c = pilePop && getCard(pilePop.id);
+    if (!box || !c || !c.pile) return hidePilePop();
+    box.innerHTML = pilePopHTML(c);
+    box.hidden = false;
+    const el = $(`.bf .card[data-id="${c.id}"]`) || pilePop.el;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const w = box.offsetWidth;
+    const left = r.right + 8 + w > innerWidth ? r.left - w - 8 : r.right + 8;
+    box.style.left = `${Math.max(4, left)}px`;
+    box.style.top = `${clamp(r.top, 52, innerHeight - box.offsetHeight - 8)}px`;
+  }
+  function keepPilePop() {
+    if (pilePop) clearTimeout(pilePop.timer);
+  }
+  function hidePilePopSoon() {
+    if (!pilePop) return;
+    clearTimeout(pilePop.timer);
+    pilePop.timer = setTimeout(hidePilePop, 350);
+  }
+  function hidePilePop() {
+    const box = $('#pile-pop');
+    if (box) box.hidden = true;
+    pilePop = null;
+  }
+  renderHooks.push(() => {
+    if (pilePop) drawPilePop();
   });
   document.addEventListener('pointerout', (e) => {
     const el = e.target.closest('.card[data-id]');
     if (el && !el.contains(e.relatedTarget)) {
       hoveredId = null;
       hidePreview();
+      if (pilePop && el.dataset.id === pilePop.id && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('#pile-pop'))) hidePilePopSoon();
     }
   });
 
@@ -2630,7 +2740,13 @@
       b.className = `mi ${it.disabled ? 'disabled' : ''} ${it.cls || ''}`;
       if (it.icon) b.innerHTML = `${it.icon}<span>${esc(it.label)}</span>`;
       else b.textContent = it.label;
-      b.addEventListener('click', () => {
+      b.addEventListener('click', (ev) => {
+        if (it.expand) {
+          ev.stopPropagation();
+          const i = items.indexOf(it);
+          const more = [{ header: 'Hidden options' }, ...it.expand];
+          return showMenu([...items.slice(0, i), ...more, ...items.slice(i + 1)], x, y, opts);
+        }
         m.hidden = true;
         it.fn();
       });
@@ -2683,62 +2799,63 @@
     const onBf = c.zone === 'battlefield';
     items.push({ header: c.hidden ? 'Face-down card' : c.flipped && c.backName ? c.backName : c.name });
     if (c.zone === 'stack') {
-      items.push({ label: '✓ Resolves', cls: 'go', fn: () => resolveStack(c, true) });
-      items.push({ label: "✗ Doesn't resolve (to graveyard)", cls: 'stop', fn: () => resolveStack(c, false) });
+      items.push({ key: 'resolve', label: '✓ Resolves', cls: 'go', fn: () => resolveStack(c, true) });
+      items.push({ key: 'noresolve', label: "✗ Doesn't resolve (to graveyard)", cls: 'stop', fn: () => resolveStack(c, false) });
     }
     if (ctx === 'hand' && U.phone) {
-      items.push({ label: isLandCard(c) ? 'Play land' : 'Cast (to the stack)', cls: 'go', fn: () => playFromHand(c, 'auto') });
-      if (!isLandCard(c)) items.push({ label: 'Put straight onto the battlefield', fn: () => playFromHand(c, 'battlefield') });
+      items.push({ key: 'play', label: isLandCard(c) ? 'Play land' : 'Cast (to the stack)', cls: 'go', fn: () => playFromHand(c, 'auto') });
+      if (!isLandCard(c)) items.push({ key: 'playbf', label: 'Put straight onto the battlefield', fn: () => playFromHand(c, 'battlefield') });
     }
     if (onBf) {
-      if (!c.pile) items.push({ label: c.tapped ? 'Untap  (T)' : 'Tap  (T)', fn: () => act({ type: 'tap', cardId: c.id }) });
-      items.push({ label: 'Counters…', fn: () => countersDialog(c.id) });
-      items.push({ label: 'Power/toughness bonus…', fn: () => ptDialog(c) });
-      if (c.backImg) items.push({ label: 'Transform / flip  (F)', fn: () => act({ type: 'flip', cardId: c.id }) });
-      items.push({ label: c.faceDown ? 'Turn face up' : 'Turn face down', fn: () => act({ type: 'faceDown', cardId: c.id }) });
-      if (c.attachedTo) items.push({ label: 'Unattach', fn: () => act({ type: 'unattach', cardId: c.id }) });
-      else items.push({ label: 'Attach to…', fn: () => startAttach(c) });
-      items.push({ label: c.note ? 'Edit note…' : 'Add note…', fn: () => noteDialog(c) });
+      if (!c.pile) items.push({ key: 'tap', label: c.tapped ? 'Untap  (T)' : 'Tap  (T)', fn: () => act({ type: 'tap', cardId: c.id }) });
+      items.push({ key: 'counters', label: 'Counters…', fn: () => countersDialog(c.id) });
+      items.push({ key: 'pt', label: 'Power/toughness bonus…', fn: () => ptDialog(c) });
+      if (c.backImg) items.push({ key: 'flip', label: 'Transform / flip  (F)', fn: () => act({ type: 'flip', cardId: c.id }) });
+      items.push({ key: 'facedown', label: c.faceDown ? 'Turn face up' : 'Turn face down', fn: () => act({ type: 'faceDown', cardId: c.id }) });
+      if (c.attachedTo) items.push({ key: 'attach', label: 'Unattach', fn: () => act({ type: 'unattach', cardId: c.id }) });
+      else items.push({ key: 'attach', label: 'Attach to…', fn: () => startAttach(c) });
+      items.push({ key: 'note', label: c.note ? 'Edit note…' : 'Add note…', fn: () => noteDialog(c) });
       if (!c.hidden) {
         const ctxState = pileCtx;
-        items.push({ label: 'Create token copies…', fn: () => copiesDialog(c, ctxState) });
+        items.push({ key: 'copies', label: 'Create token copies…', fn: () => copiesDialog(c, ctxState) });
       }
       if (c.pile) {
         const ctxState = pileCtx || 'able';
         items.splice(1, 0, { header: `Pile of ${c.pile.able + c.pile.tapped + c.pile.sick}: ${c.pile.able} able · ${c.pile.tapped} tapped · ${c.pile.sick} can't tap` });
-        items.push({ label: 'Move between groups…', fn: () => pileMoveDialog(c, ctxState) });
-        items.push({
+        if (U.phone) items.push({ key: 'pilemove', label: 'Move between groups…', fn: () => pileMoveDialog(c, ctxState) });
+        if (U.phone) items.push({
+          key: 'piletap',
           label: 'Tap X…',
           fn: async () => {
             const n = await askNumber(`Tap how many ${c.name}?`, 1);
             if (n) act({ type: 'tap', cardId: c.id, tapped: true, n });
           },
         });
-        items.push({ label: 'Take one out of the pile', fn: () => act({ type: 'pileSplit', cardId: c.id, from: ctxState, n: 1 }) });
-      } else if (c.isToken && !c.hidden) items.push({ label: 'Make pile (gathers identical tokens)', fn: () => act({ type: 'makePile', cardId: c.id }) });
+        items.push({ key: 'pilesplit', label: 'Take one out of the pile', fn: () => act({ type: 'pileSplit', cardId: c.id, from: ctxState, n: 1 }) });
+      } else if (c.isToken && !c.hidden) items.push({ key: 'makepile', label: 'Make pile (gathers identical tokens)', fn: () => act({ type: 'makePile', cardId: c.id }) });
       if (U.phone)
         for (const p of S.players)
-          if (p.id !== c.zp) items.push({ label: `Give control to ${p.name}`, fn: () => act({ type: 'move', cardId: c.id, to: 'battlefield', playerId: p.id }) });
+          if (p.id !== c.zp) items.push({ key: 'control', label: `Give control to ${p.name}`, fn: () => act({ type: 'move', cardId: c.id, to: 'battlefield', playerId: p.id }) });
     } else if (c.backImg && !c.hidden && c.zone !== 'library') {
-      items.push({ label: 'Transform / flip', fn: () => act({ type: 'flip', cardId: c.id }) });
+      items.push({ key: 'flip', label: 'Transform / flip', fn: () => act({ type: 'flip', cardId: c.id }) });
     }
-    if (!c.hidden && c.zone !== 'library') items.push({ label: 'Effects…', fn: () => effectsDialog(c) });
-    if (!c.hidden && c.zone !== 'library') items.push({ label: 'Edit card info…', fn: () => editCardDialog(c) });
+    if (!c.hidden && c.zone !== 'library') items.push({ key: 'effects', label: 'Effects…', fn: () => effectsDialog(c) });
+    if (!c.hidden && c.zone !== 'library') items.push({ key: 'editinfo', label: 'Edit card info…', fn: () => editCardDialog(c) });
     if (['battlefield', 'stack', 'reveal'].includes(c.zone))
-      items.splice(1, 0, { label: (c.hl || []).includes(S.you) ? `Remove highlight${U.phone ? '' : '  (middle-click)'}` : `Highlight${U.phone ? '' : '  (middle-click)'}`, fn: () => act({ type: 'highlight', cardId: c.id }) });
-    if (!c.hidden && !c.isToken && window.MTGDecks) items.push({ label: 'Add to my collection', fn: () => window.MTGDecks.addToCollection(c) });
+      items.splice(1, 0, { key: 'highlight', label: (c.hl || []).includes(S.you) ? `Remove highlight${U.phone ? '' : '  (middle-click)'}` : `Highlight${U.phone ? '' : '  (middle-click)'}`, fn: () => act({ type: 'highlight', cardId: c.id }) });
+    if (!c.hidden && !c.isToken && window.MTGDecks) items.push({ key: 'collection', label: 'Add to my collection', fn: () => window.MTGDecks.addToCollection(c) });
     if (c.isToken && !c.hidden) {
-      items.push({ label: 'Upload a picture…', fn: () => uploadTokenPicture(c) });
-      if (c.img && c.img.startsWith('data:')) items.push({ label: 'Remove uploaded picture', fn: () => act({ type: 'setTokenImage', cardId: c.id, upload: null }) });
+      items.push({ key: 'tokenpic', label: 'Upload a picture…', fn: () => uploadTokenPicture(c) });
+      if (c.img && c.img.startsWith('data:')) items.push({ key: 'tokenpic', label: 'Remove uploaded picture', fn: () => act({ type: 'setTokenImage', cardId: c.id, upload: null }) });
     }
-    if (c.isCommander && !c.hidden) items.push({ label: `Edit commander tax ({${(c.castCount || 0) * 2}})…`, fn: () => taxDialog(c) });
+    if (c.isCommander && !c.hidden) items.push({ key: 'tax', label: `Edit commander tax ({${(c.castCount || 0) * 2}})…`, fn: () => taxDialog(c) });
     if (c.tokens && c.tokens.length) {
       items.push({ sep: true });
-      for (const t of c.tokens.slice(0, 6)) items.push({ label: `Create token: ${t.name}`, fn: () => createRelatedToken(t) });
+      for (const t of c.tokens.slice(0, 6)) items.push({ key: 'related', label: `Create token: ${t.name}`, fn: () => createRelatedToken(t) });
     }
     items.push({ sep: true });
     items.push({ header: 'Move to' });
-    const mv = (label, to, extra = {}) => ({ label, fn: () => act({ type: 'move', cardId: c.id, to, ...extra }) });
+    const mv = (label, to, extra = {}) => ({ key: `mv_${label}`, label, fn: () => act({ type: 'move', cardId: c.id, to, ...extra }) });
     // On a computer you drag cards to the battlefield, hand, stack, graveyard, exile and library,
     // so only the moves dragging can't do are listed. Phones keep the full list.
     const full = U.phone || c.zone === 'reveal';
@@ -2754,9 +2871,69 @@
     if (c.zone !== 'command' && (c.isCommander || S.format === 'commander')) items.push(mv('Command zone', 'command'));
     if (!c.hidden) {
       items.push({ sep: true });
-      items.push({ label: 'Open on Scryfall ↗', href: scryfallUrl(c) });
+      items.push({ key: 'scryfall', label: 'Open on Scryfall ↗', href: scryfallUrl(c) });
     }
-    return items;
+    return arrangeMenu(items);
+  }
+
+  /* ------------------------------------------- your card menu: order + hidden */
+
+  const MENU_KEY = 'mtgtt.menuPrefs';
+  /** Every option the card menu can show (for the "Card menu" settings). */
+  const MENU_CATALOG = [
+    ['Actions', [
+      ['tap', 'Tap / untap'], ['highlight', 'Highlight'], ['counters', 'Counters…'], ['pt', 'Power/toughness bonus…'], ['flip', 'Transform / flip'],
+      ['facedown', 'Turn face down / up'], ['attach', 'Attach / unattach'], ['note', 'Add / edit note'], ['copies', 'Create token copies…'],
+      ['makepile', 'Make pile'], ['pilesplit', 'Take one out of the pile'], ['effects', 'Effects…'], ['editinfo', 'Edit card info…'],
+      ['collection', 'Add to my collection'], ['tokenpic', 'Token picture'], ['tax', 'Edit commander tax…'], ['related', 'Create related token'],
+      ['resolve', 'Resolves (stack)'], ['noresolve', "Doesn't resolve (stack)"], ['play', 'Play / cast (phone hand)'], ['playbf', 'Straight onto the battlefield (phone)'],
+      ['control', 'Give control (phone)'], ['scryfall', 'Open on Scryfall'],
+    ]],
+    ['Move to', [
+      ['mv_Battlefield', 'Battlefield'], ['mv_Battlefield face down', 'Battlefield face down'], ['mv_Stack', 'Stack'], ["mv_Owner's hand", "Owner's hand"],
+      ['mv_Graveyard', 'Graveyard'], ['mv_Exile', 'Exile'], ['mv_Exile face down', 'Exile face down'], ['mv_Top of library', 'Top of library'],
+      ['mv_Bottom of library', 'Bottom of library'], ['mv_Command zone', 'Command zone'],
+    ]],
+  ];
+  const menuPrefs = () => ({ order: [], hidden: [], ...(Store.get(MENU_KEY) || {}) });
+
+  /** Put menu options in your order; hidden ones go under "Hidden options" at the bottom. */
+  function arrangeMenu(items) {
+    const pref = menuPrefs();
+    if (!pref.order.length && !pref.hidden.length) return items;
+    const rank = (it, i) => {
+      const k = it.key ? pref.order.indexOf(it.key) : -1;
+      return k >= 0 ? k : 1000 + i;
+    };
+    const out = [];
+    const hidden = [];
+    let sec = [];
+    const flush = () => {
+      sec
+        .map((it, i) => [it, rank(it, i)])
+        .sort((a, b) => a[1] - b[1])
+        .forEach(([it]) => out.push(it));
+      sec = [];
+    };
+    items.forEach((it, idx) => {
+      if (!it) return;
+      if (idx === 0 || it.header || it.sep) {
+        flush();
+        out.push(it);
+      } else if (it.key && pref.hidden.includes(it.key)) hidden.push(it);
+      else sec.push(it);
+    });
+    flush();
+    // tidy: no empty sections
+    const tidy = out.filter((it, i) => {
+      if (i === 0) return true;
+      const next = out[i + 1];
+      if (it.header && (!next || next.header || next.sep)) return false;
+      if (it.sep && (!next || next.sep)) return false;
+      return true;
+    });
+    if (hidden.length) tidy.push({ sep: true }, { label: `Hidden options (${hidden.length}) ▸`, cls: 'hidden-opts', expand: hidden });
+    return tidy;
   }
 
   async function editCardDialog(c) {
@@ -2773,7 +2950,10 @@
         <label class="form">Type line <input id="ec-type" value="${esc(tl)}" placeholder="e.g. Creature — Elf Druid"></label>
         <div class="row gap"><label class="form" style="flex:1">Base power/toughness <input id="ec-pt" value="${esc(pt)}" placeholder="e.g. 2/3"></label>
           <label class="form" style="flex:1">Loyalty <input id="ec-loy" value="${esc(c.loyalty || '')}" placeholder="planeswalkers"></label></div>
-        <label class="form">Rules text <textarea id="ec-text" rows="5">${esc(oracle)}</textarea></label>`,
+        <label class="form">Rules text <textarea id="ec-text" rows="5">${esc(oracle)}</textarea></label>
+        ${isLandCard(c) ? '' : `<label class="form">Clicking this card (all copies, saved with your deck)
+          <select id="ec-click"><option value="" ${c.clickTap ? '' : 'selected'}>Opens its menu, hold to tap (when hold-to-tap is on)</option>
+          <option value="tap" ${c.clickTap ? 'selected' : ''}>Taps it, right-click for the menu (e.g. Sol Ring)</option></select></label>`}`,
       buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }],
     });
     if (value !== 'ok') return;
@@ -2785,7 +2965,22 @@
       pt: root.querySelector('#ec-pt').value,
       loyalty: root.querySelector('#ec-loy').value,
       oracle: root.querySelector('#ec-text').value,
+      ...(root.querySelector('#ec-click') ? { clickTap: root.querySelector('#ec-click').value === 'tap' } : {}),
     });
+    const ck = root.querySelector('#ec-click');
+    if (ck && c.owner === S.you) setSavedClickTap(c.name, ck.value === 'tap');
+  }
+  /** Remember "click taps" for a card in your saved decks. */
+  function setSavedClickTap(name, on) {
+    const list = savedDecks();
+    let ch = false;
+    for (const d of list)
+      for (const t of d.cards || [])
+        if (t.name === name && !!t.clickTap !== on) {
+          t.clickTap = on;
+          ch = true;
+        }
+    if (ch) saveDecks(list);
   }
 
   async function rngDialog() {
@@ -3639,6 +3834,196 @@
 
   const FELTS = ['#1a2a24', '#1d2a3a', '#2b1f33', '#3a1f1f', '#3b3220', '#1f3333', '#2a2a2a', '#0f3d24'];
 
+  /* -------------------------------------------- device preferences */
+
+  /** Hold-to-tap + timing test card (shared by the lobby and in-game settings). */
+  function holdPrefsHTML() {
+    return `<div class="sect-title">Clicking cards (computer)</div>
+      <label class="row gap"><input type="checkbox" id="pf-hold" ${holdTapOn() ? 'checked' : ''}> Hold to tap: a click opens a card's menu, holding taps it (lands always tap on click)</label>
+      <div class="row gap"><button class="btn small" id="pf-holdtest" type="button">Hold timing &amp; test card…</button><button class="btn small" id="pf-menu" type="button">Card menu order…</button></div>`;
+  }
+  function wireHoldPrefs(root) {
+    root.querySelector('#pf-hold').addEventListener('change', (e) => Store.set(HOLD_KEY, e.target.checked));
+    root.querySelector('#pf-holdtest').addEventListener('click', holdTestDialog);
+    root.querySelector('#pf-menu').addEventListener('click', menuOrderDialog);
+  }
+
+  /** Try the hold timing on a card of your choice. */
+  function holdTestDialog() {
+    const names = [...new Set(savedDecks().flatMap((d) => (d.cards || []).filter((c) => c.img && !/\bLand\b/.test(c.typeLine || '')).map((c) => c.name)))].sort();
+    const pick = Store.get('mtgtt.holdCard') || names[0] || '';
+    const imgOf = (n) => {
+      for (const d of savedDecks()) for (const c of d.cards || []) if (c.name === n && c.img) return c.img;
+      return '';
+    };
+    dialog({
+      title: 'Hold timing',
+      body: `<label class="form">How long to hold before it taps: <b id="ht-v">${holdMs()} ms</b>
+          <input type="range" id="ht-ms" min="60" max="600" step="10" value="${holdMs()}"></label>
+        ${names.length ? `<label class="form">Test card <select id="ht-card">${names.map((n) => `<option ${n === pick ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : ''}
+        <div class="ht-area"><div class="ht-card" id="ht-card-el">${pick && imgOf(pick) ? `<img src="${esc(imgOf(pick))}" alt="" draggable="false">` : '<div class="back">✦</div>'}</div>
+          <div class="ht-out muted" id="ht-out">Click it, then try holding it.</div></div>`,
+      buttons: [{ label: 'Done', value: null, primary: true }],
+      onMount(root) {
+        const card = root.querySelector('#ht-card-el');
+        const out = root.querySelector('#ht-out');
+        root.querySelector('#ht-ms').addEventListener('input', (e) => {
+          Store.set('mtgtt.holdMs', Number(e.target.value));
+          root.querySelector('#ht-v').textContent = `${e.target.value} ms`;
+        });
+        const sel = root.querySelector('#ht-card');
+        if (sel)
+          sel.addEventListener('change', () => {
+            Store.set('mtgtt.holdCard', sel.value);
+            card.innerHTML = `<img src="${esc(imgOf(sel.value))}" alt="" draggable="false">`;
+          });
+        let timer = null;
+        let held = false;
+        card.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          held = false;
+          timer = setTimeout(() => {
+            held = true;
+            card.classList.toggle('tapped');
+            out.textContent = card.classList.contains('tapped') ? 'Held: tapped!' : 'Held: untapped!';
+          }, holdMs());
+        });
+        const up = () => {
+          clearTimeout(timer);
+          if (timer && !held) {
+            out.textContent = 'Click: this would open the menu.';
+            card.classList.add('hold-flash');
+            setTimeout(() => card.classList.remove('hold-flash'), 200);
+          }
+          timer = null;
+        };
+        card.addEventListener('pointerup', up);
+        card.addEventListener('pointerleave', () => {
+          clearTimeout(timer);
+          timer = null;
+        });
+      },
+    });
+  }
+
+  /** Drag the card menu's options into your order; untick to hide them under "Hidden options". */
+  function menuOrderDialog() {
+    const pref = menuPrefs();
+    const sections = MENU_CATALOG.map(([title, list]) => {
+      const sorted = list.slice().sort((a, b) => {
+        const ia = pref.order.indexOf(a[0]);
+        const ib = pref.order.indexOf(b[0]);
+        return (ia < 0 ? 1000 + list.indexOf(a) : ia) - (ib < 0 ? 1000 + list.indexOf(b) : ib);
+      });
+      return `<div class="sect-title">${esc(title)}</div><div class="mo-list">${sorted
+        .map(([k, l]) => `<div class="mo-row" draggable="true" data-k="${esc(k)}"><span class="mo-grip">⠿</span><span class="mo-l">${esc(l)}</span>
+          <button class="btn tiny" data-up type="button">▲</button><button class="btn tiny" data-down type="button">▼</button>
+          <label class="small"><input type="checkbox" data-show ${pref.hidden.includes(k) ? '' : 'checked'}> show</label></div>`)
+        .join('')}</div>`;
+    }).join('');
+    dialog({
+      title: 'Card menu order',
+      wide: true,
+      body: `<p class="muted small" style="margin:0">Drag options into the order you like (or use ▲ ▼). Untick "show" to tuck an option under <b>Hidden options</b> at the bottom of the menu.</p>${sections}
+        <button class="btn small" id="mo-reset" type="button">Reset to default</button>`,
+      buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }],
+      onMount(root) {
+        let dragEl = null;
+        root.addEventListener('dragstart', (e) => {
+          dragEl = e.target.closest('.mo-row');
+          if (dragEl) dragEl.classList.add('dragging');
+        });
+        root.addEventListener('dragend', () => {
+          if (dragEl) dragEl.classList.remove('dragging');
+          dragEl = null;
+        });
+        root.addEventListener('dragover', (e) => {
+          const over = e.target.closest('.mo-row');
+          if (!dragEl || !over || over === dragEl || over.parentElement !== dragEl.parentElement) return;
+          e.preventDefault();
+          const r = over.getBoundingClientRect();
+          over.parentElement.insertBefore(dragEl, e.clientY < r.top + r.height / 2 ? over : over.nextSibling);
+        });
+        root.addEventListener('click', (e) => {
+          const row = e.target.closest('.mo-row');
+          if (e.target.id === 'mo-reset') {
+            Store.set(MENU_KEY, { order: [], hidden: [] });
+            toast('Card menu back to default.');
+            return root.querySelector('.mf .btn').click();
+          }
+          if (!row) return;
+          if (e.target.closest('[data-up]') && row.previousElementSibling) row.parentElement.insertBefore(row, row.previousElementSibling);
+          if (e.target.closest('[data-down]') && row.nextElementSibling) row.parentElement.insertBefore(row.nextElementSibling, row);
+        });
+      },
+    }).then(({ value, root }) => {
+      if (value !== 'ok') return;
+      const rows = [...root.querySelectorAll('.mo-row')];
+      Store.set(MENU_KEY, { order: rows.map((r) => r.dataset.k), hidden: rows.filter((r) => !r.querySelector('[data-show]').checked).map((r) => r.dataset.k) });
+      toast('Card menu saved.');
+    });
+  }
+
+  /** Lobby settings: this device's preferences, and defaults for games you join or host. */
+  function lobbySettingsDialog() {
+    const pref = Store.get(LAYOUT_KEY) || 'auto';
+    const defs = Store.get(DEFAULTS_KEY) || {};
+    dialog({
+      title: 'Settings',
+      body: `${holdPrefsHTML()}
+        <div class="sect-title">Defaults for new games</div>
+        <label class="row gap">Your colour <input type="color" id="ls-col" value="${esc(defs.color || '#4f8fe0')}"><label class="small"><input type="checkbox" id="ls-col-on" ${defs.color ? 'checked' : ''}> use it</label></label>
+        <label class="row gap">Battlefield colour <input type="color" id="ls-felt" value="${esc(defs.felt || '#1a2a24')}"><label class="small"><input type="checkbox" id="ls-felt-on" ${defs.felt ? 'checked' : ''}> use it</label></label>
+        <label class="row gap"><input type="checkbox" id="ls-stack" ${defs.autoStack ? 'checked' : ''}> Stack lands and artifacts with the same name automatically</label>
+        <div class="sect-title">This device</div>
+        <label class="row gap">Layout <select id="ls-layout">
+          <option value="auto" ${pref === 'auto' ? 'selected' : ''}>Automatic (phone layout on touch screens)</option>
+          <option value="phone" ${pref === 'phone' ? 'selected' : ''}>Phone / touch layout</option>
+          <option value="desktop" ${pref === 'desktop' ? 'selected' : ''}>Computer layout</option></select></label>
+        <label class="row gap"><input type="checkbox" id="ls-arrows" ${Store.get('mtgtt.phoneArrows') === false ? '' : 'checked'}> Phone: show the map arrows</label>
+        <label class="row gap"><input type="checkbox" id="ls-piles" ${Store.get('mtgtt.phonePiles') === false ? '' : 'checked'}> Phone: show library &amp; graveyard at the side</label>
+        <label class="row gap"><input type="checkbox" id="ls-log" ${Store.get('mtgtt.phoneLog') ? 'checked' : ''}> Phone: show the log beside the battlefield</label>
+        <div class="row gap"><button class="btn small" id="ls-zoom" type="button">Reset combat zoom</button></div>`,
+      buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }],
+      onMount(root) {
+        wireHoldPrefs(root);
+        root.querySelector('#ls-col').addEventListener('input', () => (root.querySelector('#ls-col-on').checked = true));
+        root.querySelector('#ls-felt').addEventListener('input', () => (root.querySelector('#ls-felt-on').checked = true));
+        root.querySelector('#ls-zoom').addEventListener('click', () => {
+          Store.remove('mtgtt.combatZoom.desktop');
+          Store.remove('mtgtt.combatZoom.phone');
+          toast('Combat zoom reset.');
+        });
+      },
+    }).then(({ value, root }) => {
+      if (value !== 'ok') return;
+      Store.set(DEFAULTS_KEY, {
+        color: root.querySelector('#ls-col-on').checked ? root.querySelector('#ls-col').value : null,
+        felt: root.querySelector('#ls-felt-on').checked ? root.querySelector('#ls-felt').value : null,
+        autoStack: root.querySelector('#ls-stack').checked,
+      });
+      Store.set('mtgtt.phoneArrows', root.querySelector('#ls-arrows').checked);
+      Store.set('mtgtt.phonePiles', root.querySelector('#ls-piles').checked);
+      Store.set('mtgtt.phoneLog', root.querySelector('#ls-log').checked);
+      Store.set(LAYOUT_KEY, root.querySelector('#ls-layout').value);
+      toast('Settings saved.');
+    });
+  }
+
+  /** Apply your default colours / auto-stack once, the first time you're in a game. */
+  const DEFAULTS_KEY = 'mtgtt.defaults';
+  function applyDefaults() {
+    const m = me();
+    if (!m || !S) return;
+    const key = `mtgtt.defaultsApplied.${S.id}.${m.id}`;
+    if (Store.get(key)) return;
+    Store.set(key, true);
+    const defs = Store.get(DEFAULTS_KEY) || {};
+    if (defs.color && defs.color !== m.color) act({ type: 'setPlayerColor', color: defs.color });
+    if (defs.felt && defs.felt !== m.bfColor) act({ type: 'setColor', color: defs.felt });
+    if (defs.autoStack && !m.autoStack) act({ type: 'setAutoStack', value: true });
+  }
+
   const PLAYER_COLORS = ['#e05252', '#4f8fe0', '#4caf6a', '#d6a531', '#a66bd6', '#e07a3a', '#3fb6b0', '#d65f9c', '#9aa3b2'];
   function settingsDialog() {
     const st = S.settings;
@@ -3655,6 +4040,7 @@
           <label class="felt custom" title="Pick any colour"><input type="color" id="st-felt" value="${(mine && mine.bfColor) || '#1a2a24'}"></label>
           <button class="btn small" data-felt="">Default</button></div>
         <label class="row gap"><input type="checkbox" id="st-autostack" ${mine && mine.autoStack ? 'checked' : ''}> Stack lands and artifacts with the same name automatically</label>
+        ${holdPrefsHTML()}
         <div class="sect-title">Game</div>
         <label class="row gap"><input type="checkbox" id="st-untap" ${st.autoUntap ? 'checked' : ''}> Untap automatically when a turn passes</label>
         <label class="row gap"><input type="checkbox" id="st-draw" ${st.autoDraw ? 'checked' : ''}> Draw automatically when a turn passes</label>
@@ -3698,6 +4084,7 @@
         root.querySelector('#st-felt').addEventListener('change', (e) => act({ type: 'setColor', color: e.target.value }));
         root.querySelector('#st-pcol').addEventListener('change', (e) => act({ type: 'setPlayerColor', color: e.target.value }));
         root.querySelector('#st-autostack').addEventListener('change', (e) => act({ type: 'setAutoStack', value: e.target.checked }));
+        wireHoldPrefs(root);
       },
     }).then(async ({ value, root }) => {
       if (value !== 'ok') return;
@@ -3750,6 +4137,8 @@
         <b>Counters</b><span>Right-click a permanent → Counters…: type numbers or use ± and press Save (✕ throws changes away). Permanents with counters show them when right-clicked.</span>
         <b>Combat</b><span>Click the Combat phase (or Combat). Drag creatures up from the bottom row onto the player or a planeswalker; defenders drag blockers onto a column. − / + zooms, <i>Modifiers</i> shows +X / ×N on every attacker, <i>View field</i> hides the screen for a moment. In All battlefields, <i>Per player</i> puts combat over each player's square. +X / ×N change a column's damage; everyone presses Done when ready.</span>
         <b>Reactions</b><span>Hover a chat or log line and click ☺︎ on the left.</span>
+        <b>Clicking cards</b><span>With hold-to-tap on (Settings): click a card for its menu, hold it a moment to tap. Lands always tap on click; set any card to "click taps" in Edit card info (e.g. Sol Ring). Settings also lets you reorder or hide card-menu options.</span>
+        <b>Token piles</b><span>Hover a pile for its panel: move tokens between Able / Tapped / Can't tap with the ticker.</span>
         <b>Highlighting</b><span>Middle-click a card to highlight it in your colour (e.g. targets of your spell). Middle-click again to remove. Several players split the glow.</span>
         <b>Token piles</b><span>Right-click a token → Make pile. The bar shows Able / Tapped / Can't tap: click a number to move tokens between them; clicking the card taps one. At the start of your turn the pile asks before untapping. Drag the pile into combat and choose how many attack.</span>
         <b>Random</b><span>Random number between any min and max, rolled on your battlefield.</span>
@@ -4142,7 +4531,7 @@
     dieEl, animateDie, trackFlick, randomFlick, D20_SVG,
     leaveGame, copyInvite, startGameClick, playFromHand, resolveStack, isLandCard, handIndexAt, isEquipLike,
     paneLayout, fitTray, fitView, viewCenter, cardsBox, openCounterPanel, closeCounterPanel, libraryClick, revealDialog,
-    ICONS, backHTML, effectsDialog, savedDecks, saveDecks, rememberDeck, downloadJSON, FX_KEY, enableGifDrop, rngDialog, inkFor, isCreatureNow, pileMoveDialog, copiesDialog, combatCardW, stackDrop, stackInfo, makeWiggle, isStackable, lifeDialog, turnLabel, turnElapsed, dieColor, editCardDialog, taxDialog, winBanner,
+    ICONS, setSavedClickTap, backHTML, effectsDialog, savedDecks, saveDecks, rememberDeck, downloadJSON, FX_KEY, enableGifDrop, rngDialog, inkFor, isCreatureNow, pileMoveDialog, copiesDialog, combatCardW, stackDrop, stackInfo, makeWiggle, isStackable, lifeDialog, turnLabel, turnElapsed, dieColor, editCardDialog, taxDialog, winBanner,
     combatInfo, combatColumnHTML, combatTargetsHTML, combatBarHTML, combatDrop, combatDefenders, cardHTML, DEFAULT_Z, combatClick, setCombatDef, currentCombatDef, switchCombatDef,
   };
   window.MTGUI = U;

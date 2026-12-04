@@ -883,3 +883,27 @@ body.phone-mode .log .e .rx-add { opacity: .55; }
 .card .back.sleeved { border: 0; box-shadow: inset 0 0 0 2px rgba(0,0,0,.35); }
 .card:has(.sleeve-ring) { isolation: isolate; }
 .card .sleeve-ring { position: absolute; left: -2.4%; right: -2.4%; top: -1.7%; bottom: -1.7%; border-radius: calc(var(--card-r) + 2px); background: var(--si); z-index: -1; pointer-events: none; }
+/* ============================================================ v8 */
+.card.hold-flash { filter: brightness(1.35); transition: filter .1s; }
+.lobby-head { position: relative; }
+.lobby-settings { position: absolute; top: 14px; right: 14px; }
+.mi.hidden-opts { color: var(--muted); font-style: italic; }
+/* pile panel */
+.pile-pop { position: fixed; z-index: 950; width: 250px; background: #1b212b; border: 1px solid #3c495d; border-radius: 10px; padding: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.pile-pop .pp-tick { display: flex; align-items: center; gap: 6px; }
+.pile-pop .pp-row { display: flex; align-items: center; gap: 4px; padding: 3px 4px; border-radius: 6px; }
+.pile-pop .pp-row.able { background: rgba(47,125,70,.25); } .pile-pop .pp-row.tapped { background: rgba(107,90,42,.3); } .pile-pop .pp-row.sick { background: rgba(74,79,92,.35); }
+.pile-pop .pp-lbl { width: 66px; } .pile-pop .pp-n { width: 26px; text-align: right; margin-right: 4px; }
+.pile-pop .pp-foot { display: flex; gap: 6px; }
+/* hold test */
+.ht-area { display: flex; align-items: center; gap: 18px; padding: 16px 8px; }
+.ht-card { width: 120px; height: 168px; border-radius: 7px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,.5); position: relative; transition: transform .15s; user-select: none; touch-action: none; cursor: pointer; flex: none; }
+.ht-card img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.ht-card.tapped { transform: rotate(90deg); }
+/* card menu order */
+.mo-list { display: flex; flex-direction: column; gap: 3px; }
+.mo-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; background: #1b212b; border: 1px solid var(--line); border-radius: 6px; cursor: grab; }
+.mo-row.dragging { opacity: .5; }
+.mo-row .mo-l { flex: 1; } .mo-grip { color: var(--muted); }
+.ht-area { justify-content: center; padding: 34px 24px; min-height: 230px; }
+.ht-out { min-width: 200px; }

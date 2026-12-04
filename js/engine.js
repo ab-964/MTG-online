@@ -318,6 +318,7 @@ function cleanTemplate(t) {
     effects: cleanEffects(t.effects),
     scryfallUri: safeScryfallUrl(t.scryfallUri),
     isCommander: !!t.isCommander,
+    clickTap: !!t.clickTap,
     tokens: Array.isArray(t.tokens)
       ? t.tokens
           .slice(0, 12)
@@ -520,6 +521,7 @@ function instantiate(game, tpl, ownerId, extra = {}) {
     scryfallUri: tpl.scryfallUri || null,
     tokens: tpl.tokens || [],
     isCommander: !!tpl.isCommander,
+    clickTap: !!tpl.clickTap,
     isToken: !!extra.isToken,
     tapped: false,
     flipped: false,
@@ -2545,6 +2547,14 @@ function applyActionInner(game, actor, a, opts = {}) {
         set(f.pt, pt, 'P/T');
       }
       if (a.loyalty !== undefined) set('loyalty', str(String(a.loyalty).trim(), 6), 'loyalty');
+      let clickChanged = false;
+      if (a.clickTap !== undefined && !!a.clickTap !== !!c.clickTap) {
+        // a click preference: every copy (and the deck) follows it, quietly
+        for (const x of Object.values(game.cards)) if (x.owner === c.owner && x.name === c.name) x.clickTap = !!a.clickTap;
+        const op = getPlayer(game, c.owner);
+        for (const t of (op && op.deck && op.deck.cards) || []) if (t.name === c.name) t.clickTap = !!a.clickTap;
+        clickChanged = true;
+      }
       if (a.oracle !== undefined) {
         const o = str(String(a.oracle), 1500);
         if ((c[f.oracle] || '') !== o) {
@@ -2552,7 +2562,7 @@ function applyActionInner(game, actor, a, opts = {}) {
           changes.push('rules text');
         }
       }
-      if (!changes.length) return { noChange: true };
+      if (!changes.length) return clickChanged ? { quiet: true } : { noChange: true };
       c.edited = true;
       addLog(game, `${actor.name} edited ${c.faceDown ? 'a face-down card' : oldName}: ${changes.join(', ')}.`);
       break;
@@ -2627,6 +2637,7 @@ function cardView(c, viewerId, forceVisible = false, stats = null) {
     castCount: c.castCount,
     tokens: c.tokens,
     edited: !!c.edited,
+    clickTap: !!c.clickTap,
     hl: c.hl || [],
     pile: c.pile || null,
     pilePrompt: c.pilePrompt || null,

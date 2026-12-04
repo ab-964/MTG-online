@@ -776,3 +776,14 @@ test('deck uploads, Drive art, sleeves, updating deck art mid-game', () => {
   assert.equal(g.images[bear.img.slice(4)], pic2);
   assert.equal(Object.keys(g.images).length, 1); // the old picture was tidied away
 });
+
+test('click-taps preference follows every copy and the deck', () => {
+  const { g, ps } = started(2, [{ name: 'Sol Ring', qty: 30, typeLine: 'Artifact' }]);
+  const a = ps[0];
+  const c = g.cards[a.zones.hand[0]];
+  E.applyAction(g, a, { type: 'editCard', cardId: c.id, clickTap: true });
+  assert.ok(Object.values(g.cards).filter((x) => x.name === 'Sol Ring' && x.owner === a.id).every((x) => x.clickTap));
+  assert.ok(Object.values(g.cards).filter((x) => x.owner !== a.id).every((x) => !x.clickTap));
+  assert.ok(a.deck.cards[0].clickTap);
+
+});

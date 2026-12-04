@@ -387,6 +387,8 @@
             <div class="sect-title">Effects</div>
             <div class="small">${c.effects && c.effects.length ? c.effects.map((e) => `• ${esc(window.MTGEngine.describeEffect(e))}`).join('<br>') : '<span class="muted">None</span>'}</div>
             <button class="btn small" data-cd="fx">Effects…</button>
+            ${/\bLand\b/.test(c.typeLine || '') ? '' : `<div class="sect-title">Clicking it in games</div>
+            <select id="cd-click"><option value="" ${c.clickTap ? '' : 'selected'}>Opens its menu, hold to tap</option><option value="tap" ${c.clickTap ? 'selected' : ''}>Taps it, right-click for the menu</option></select>`}
             <div class="sect-title">Deck</div>
             <button class="btn small" data-cd="cover">${(deck.cover || (cover(deck) || {}).name) === c.name ? '★ Cover card' : 'Set as cover'}</button>
           </div></div>`,
@@ -402,6 +404,12 @@
           done();
           toast(`${c.name}: now ${String(t.set || '').toUpperCase()} ${t.cn || ''}`);
         };
+        const ck = root.querySelector('#cd-click');
+        if (ck)
+          ck.addEventListener('change', () => {
+            c.clickTap = ck.value === 'tap';
+            saveDeck(deck);
+          });
         root.addEventListener('click', async (e) => {
           const b = e.target.closest('[data-cd], [data-print]');
           if (!b) return;
