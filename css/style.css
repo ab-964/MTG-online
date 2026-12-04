@@ -909,9 +909,14 @@ body.phone-mode .log .e .rx-add { opacity: .55; }
 .ht-out { min-width: 200px; }
 /* MPCFill art from Google Drive is a print file with a 1/8" bleed (2.72 x 3.70 in around a 2.48 x 3.46 in card):
    clip the bleed off and scale the rest back up so it fills the card without stretching */
-img[src*="drive.google.com/thumbnail"], img[src*="googleusercontent.com/d/"] { object-fit: cover !important; }
-/* a print file with a bleed (checked when it loads): zoom in evenly so the bleed falls outside, and clip it */
-img.has-bleed { scale: 1.0694; clip-path: inset(3.24% round 4.9% / 3.5%); }
+/* MPCFill art (Google Drive) always has a 1/8" print border. Keep the picture's true shape (cover = no stretching),
+   zoom in evenly so the border falls outside the card, and crop what's outside. */
+img[src*="drive.google.com/thumbnail"], img[src*="googleusercontent.com/d/"] {
+  object-fit: cover !important;
+  object-position: center !important;
+  scale: 1.0694;
+  clip-path: inset(3.24% round 4.9% / 3.5%);
+}
 .dk-card img[src*="drive.google.com/thumbnail"], .dk-deck img[src*="drive.google.com/thumbnail"], #preview img[src*="drive.google.com/thumbnail"], .dk-cd-img img[src*="drive.google.com/thumbnail"] { aspect-ratio: 63 / 88; height: auto; }
 .dk-cd-img img { aspect-ratio: 63 / 88; object-fit: cover; }
 .dk-badges .b.flip { cursor: pointer; font-size: 14px; padding: 0 6px; }

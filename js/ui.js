@@ -314,7 +314,7 @@
       const img = e.target;
       if (!img || img.tagName !== 'IMG' || !/drive\.google\.com\/thumbnail|googleusercontent\.com\/d\//.test(img.src)) return;
       const r = img.naturalWidth / img.naturalHeight;
-      img.classList.toggle('has-bleed', Math.abs(r - BLEED_RATIO) < 0.012);
+      img.dataset.ratio = r.toFixed(3); // (CSS always trims the print border; this is just for checking)
     },
     true,
   );
