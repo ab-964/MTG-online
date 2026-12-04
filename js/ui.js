@@ -303,6 +303,22 @@
   let mode = null; // { kind: 'proliferate'|'attach', ... }
   const renderHooks = [];
 
+  /**
+   * Custom art from Google Drive (MPCFill) is often a print file with a 1/8" bleed: 2.72 x 3.70 in around a
+   * 2.48 x 3.46 in card. When such a picture loads, mark it so CSS trims the bleed. Pictures are never stretched.
+   */
+  const BLEED_RATIO = 2.72 / 3.7;
+  document.addEventListener(
+    'load',
+    (e) => {
+      const img = e.target;
+      if (!img || img.tagName !== 'IMG' || !/drive\.google\.com\/thumbnail|googleusercontent\.com\/d\//.test(img.src)) return;
+      const r = img.naturalWidth / img.naturalHeight;
+      img.classList.toggle('has-bleed', Math.abs(r - BLEED_RATIO) < 0.012);
+    },
+    true,
+  );
+
   function onStatus({ level, text }) {
     for (const el of $$('.status-pill')) {
       el.classList.remove('good', 'warn', 'bad');

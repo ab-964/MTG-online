@@ -95,6 +95,7 @@
   /* ----------------------------------------------- shell (full screen) */
 
   let state = { view: 'decks', deck: null, sort: 'type' };
+  const flippedTiles = new Set(); // double-faced cards showing their back in the grid
 
   function shell() {
     let el = $('#decks');
@@ -183,12 +184,15 @@
       groups.map(async ([label, cards]) => {
         const tiles = await Promise.all(
           cards.map(async (c) => {
-            const src = await cardSrc(c);
+            const dfc = !!(c.backImg || c.backArt);
+            const showBack = dfc && flippedTiles.has(c.name);
+            const src = showBack ? (c.backArt && (await srcFor(c.backArt))) || c.backImg : await cardSrc(c);
             const badges = [
               c.qty > 1 ? `<span class="b qty">×${c.qty}</span>` : '',
               c.art ? '<span class="b art" title="Custom art">✎</span>' : '',
               c.effects && c.effects.length ? `<span class="b fx" title="${c.effects.length} effect(s)">⚡</span>` : '',
               (d.cover || (cover(d) || {}).name) === c.name ? '<span class="b cov" title="Cover card">★</span>' : '',
+              dfc ? `<span class="b flip ${showBack ? 'on' : ''}" data-flip="${esc(c.name)}" title="Show the ${showBack ? 'front' : 'back'} face">↻</span>` : '',
             ].join('');
             return `<button class="dk-card" data-card="${esc(c.name)}">${src ? `<img src="${esc(src)}" alt="${esc(c.name)}" loading="lazy">` : `<div class="dk-noimg">${esc(c.name)}</div>`}<span class="dk-badges">${badges}</span></button>`;
           }),
@@ -243,6 +247,13 @@
   /* ---------------------------------------------------------- events */
 
   async function onClick(e) {
+    const fl = e.target.closest('[data-flip]');
+    if (fl) {
+      e.stopPropagation();
+      if (flippedTiles.has(fl.dataset.flip)) flippedTiles.delete(fl.dataset.flip);
+      else flippedTiles.add(fl.dataset.flip);
+      return draw();
+    }
     const b = e.target.closest('button, [data-open], [data-card]');
     if (!b) return;
     const d = state.deck;
