@@ -106,6 +106,9 @@
       document.body.appendChild(el);
       el.addEventListener('click', onClick);
       el.addEventListener('change', onChange);
+      el.addEventListener('input', (e) => {
+        if (e.target.id === 'dk-color') e.target.parentElement.style.background = e.target.value;
+      });
       el.addEventListener('dragover', (e) => {
         if (state.view !== 'deck') return;
         e.preventDefault();
@@ -171,7 +174,7 @@
         const src = c ? await cardSrc(c) : null;
         const n = d.cards.reduce((s, x) => s + (x.qty || 1), 0);
         return `<button class="dk-deck" data-open="${i}">${src ? `<img src="${esc(src)}" alt="" loading="lazy">` : `<div class="dk-noimg">${esc(c ? c.name : '?')}</div>`}
-          <span class="nm">${esc(d.name)}</span><span class="muted small">${n} cards</span></button>`;
+          <span class="nm"><span class="deck-sw" style="background:${esc(U.deckColor(d))}"></span>${esc(d.name)}</span><span class="muted small">${n} cards</span></button>`;
       }),
     );
     return `<div class="dk-grid decks-grid">${tiles.join('')}</div>`;
@@ -202,7 +205,9 @@
       }),
     );
     const n = d.cards.reduce((s, c) => s + (c.qty || 1), 0);
-    return `<div class="dk-bar"><button class="btn ghost" data-dk="back">‹ All decks</button><h2>${esc(d.name)}</h2><span class="muted">${n} cards</span><span class="spacer"></span>
+    return `<div class="dk-bar"><button class="btn ghost" data-dk="back">‹ All decks</button>
+        <label class="deck-sw big" title="Deck colour: shown next to the deck in Load deck. ${d.color ? 'Set by you' : 'Not set, so it uses your sleeve colour'}." style="background:${esc(U.deckColor(d))}"><input type="color" id="dk-color" value="${esc(U.deckColor(d))}"></label>
+        ${d.color ? '<button class="btn tiny ghost" data-dk="uncolor" title="Go back to the sleeve colour">↺</button>' : ''}<h2>${esc(d.name)}</h2><span class="muted">${n} cards</span><span class="spacer"></span>
         <label class="small muted">Sort <select id="dk-sort">${[
           ['type', 'Card type'],
           ['name', 'Name (A–Z)'],
@@ -319,6 +324,11 @@
         state.deck = null;
         return draw();
       }
+      case 'uncolor': {
+        delete d.color;
+        saveDeck(d);
+        return draw();
+      }
       case 'replace':
         return replaceList();
       case 'sleeves':
@@ -330,6 +340,11 @@
   }
 
   async function onChange(e) {
+    if (e.target.id === 'dk-color' && state.deck) {
+      state.deck.color = e.target.value;
+      saveDeck(state.deck);
+      return draw();
+    }
     if (e.target.id === 'dk-sort') {
       state.sort = e.target.value;
       return draw();

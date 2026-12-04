@@ -486,7 +486,11 @@
     if (!opps.some((p) => p.id === selectedOpp)) selectedOpp = opps[0] ? opps[0].id : null;
 
     const grid = boardView === 'grid';
+    const own = boardView === 'own';
     $('#btn-grid').textContent = grid ? 'One opponent' : 'All battlefields';
+    $('#btn-own').textContent = own ? 'Show opponents' : 'My battlefield';
+    $('#btn-own').classList.toggle('primary', own);
+    $('#table').classList.toggle('own-mode', own);
     $('#grid').hidden = !grid;
     $('#opponents').hidden = grid;
     $('#me-area').hidden = grid;
@@ -527,7 +531,7 @@
         area.className = 'player-area';
         let home = park;
         if (p.id === S.you) home = $('#me-area');
-        else if (p.id === selectedOpp) home = $('#opponents');
+        else if (p.id === selectedOpp && !own) home = $('#opponents');
         if (area.parentElement !== home) home.appendChild(area);
       }
     }
@@ -3633,12 +3637,21 @@
   function savedDecks() {
     return Store.get(DECKS_KEY) || [];
   }
+  /** The little colour box next to a deck: its own colour, else the outside colour of its sleeve. */
+  function deckColor(d) {
+    return (d && (d.color || (d.sleeve && d.sleeve.backColor))) || '#2b3a67';
+  }
   function saveDecks(list) {
     return Store.set(DECKS_KEY, list.slice(0, 20));
   }
   function rememberDeck(deck) {
-    const list = savedDecks().filter((d) => d.name !== deck.name);
-    list.unshift({ name: deck.name, cards: deck.cards, savedAt: Date.now() });
+    const all = savedDecks();
+    const old = all.find((d) => d.name === deck.name) || {};
+    const list = all.filter((d) => d.name !== deck.name);
+    // re-importing a deck keeps its sleeves, colour and cover card
+    const keep = {};
+    for (const k of ['sleeve', 'color', 'cover']) if (old[k]) keep[k] = old[k];
+    list.unshift({ ...keep, name: deck.name, cards: deck.cards, savedAt: Date.now() });
     saveDecks(list);
   }
   /** Keep the saved copy of a deck in sync when effects are edited mid-game. */
@@ -3700,7 +3713,7 @@
           root.querySelector('#dk-saved').innerHTML = saved.length
             ? `<div class="sect-title">Decks you imported before</div><div class="saved-decks">${saved
                 .map(
-                  (d, i) => `<div class="saved-deck"><span class="nm">${esc(d.name)}</span><span class="muted small">${d.cards.reduce((s, c) => s + (c.qty || 1), 0)} cards</span>
+                  (d, i) => `<div class="saved-deck"><span class="deck-sw" style="background:${esc(deckColor(d))}"></span><span class="nm">${esc(d.name)}</span><span class="muted small">${d.cards.reduce((s, c) => s + (c.qty || 1), 0)} cards</span>
                     ${me() && me().deckName === d.name && S.turn.active ? `<button class="btn small" data-upd="${i}" title="Swap in new art, printings and effects without changing the game">Update art</button>` : ''}
                     <button class="btn small primary" data-use="${i}">Use</button><button class="btn small" data-rename="${i}">Rename</button><button class="btn small" data-remove="${i}">Remove</button></div>`,
                 )
@@ -4166,7 +4179,7 @@
         <b>Editing cards</b><span>Right-click → Edit card info… for new base P/T, types or text. Commanders also have Edit commander tax….</span>
         <b>Losing</b><span>"I'm out" under your life. You can still chat and play with your own cards; none of it is logged. The last player standing wins.</span>
         <b>Opponents' stuff</b><span>Changing anything on another player's battlefield, hand, library or life asks them first.</span>
-        <b>Battlefields</b><span>Wheel zooms, drag an empty spot to scroll. "All battlefields" shows everyone in turn order.</span>
+        <b>Battlefields</b><span>Wheel zooms, drag an empty spot to scroll. "All battlefields" shows everyone in turn order; "My battlefield" shows only yours.</span>
         <b>d20</b><span>Click d20 to drop a die on your battlefield, then flick it (quick drag &amp; release). Click a rolled die to remove it.</span>
         <b>Other keys</b><span><kbd>F</kbd> transform · <kbd>U</kbd> untap all · <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo · <kbd>Enter</kbd> chat · <kbd>Esc</kbd> close</span>
       </div>`,
@@ -4451,8 +4464,8 @@
       act({ type: 'startGame' });
   }
 
-  function toggleBoardView() {
-    boardView = boardView === 'grid' ? 'focus' : 'grid';
+  function toggleBoardView(e, to) {
+    boardView = to || (boardView === 'grid' ? 'focus' : 'grid');
     Store.set(VIEW_KEY, boardView);
     for (const pid of Object.keys(views)) views[pid].auto = true;
     render();
@@ -4469,6 +4482,7 @@
   $('#btn-help').addEventListener('click', helpDialog);
   $('#btn-undo').addEventListener('click', () => act({ type: 'undo' }));
   $('#btn-grid').addEventListener('click', toggleBoardView);
+  $('#btn-own').addEventListener('click', (e) => toggleBoardView(e, boardView === 'own' ? 'focus' : 'own'));
   $('#btn-log').addEventListener('click', () => {
     const g = $('#game');
     g.classList.toggle('no-log');
@@ -4546,7 +4560,7 @@
     $, $$, esc, clamp, sign, large, toast, dialog, askNumber, askText, confirmBox,
     act, me, playerById, getCard, seatOrder, render, reconcile, cardEl, cardInner, faceBadges, summaryHTML, scryfallUrl,
     cardMenu, libraryMenu, zoneBulkMenu, handMenu, showMenu, hideMenu,
-    countersDialog, ptDialog, effectsDialog, tokenDialog, deckDialog, settingsDialog, helpDialog,
+    countersDialog, ptDialog, effectsDialog, tokenDialog, deckDialog, deckColor, settingsDialog, helpDialog,
     openViewer, closeViewer, renderLog, startProliferate, startAttach, cancelMode, finishMode, modeClick,
     dieEl, animateDie, trackFlick, randomFlick, D20_SVG,
     leaveGame, copyInvite, startGameClick, playFromHand, resolveStack, isLandCard, handIndexAt, isEquipLike,
