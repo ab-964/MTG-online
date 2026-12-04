@@ -290,6 +290,35 @@
     return templateFromScryfall(await getJSON(`https://api.scryfall.com/cards/${id}`), { qty: 1 });
   }
 
+  /** Every printing of a card (newest first), for picking a different one. */
+  async function printings(name) {
+    const out = [];
+    let url = `https://api.scryfall.com/cards/search?q=${encodeURIComponent(`!"${name}"`)}&unique=prints&include_extras=true&order=released&dir=desc`;
+    for (let page = 0; url && page < 4; page++) {
+      let res;
+      try {
+        res = await getJSON(url);
+      } catch (e) {
+        if (e.status === 404) break;
+        throw new Error(`Couldn't reach Scryfall (${e.message}).`);
+      }
+      for (const sc of res.data || []) out.push({ ...templateFromScryfall(sc, { qty: 1 }), setName: sc.set_name || '' });
+      url = res.has_more ? res.next_page : null;
+    }
+    return out;
+  }
+
+  /** One printing by set code + collector number, e.g. ("c21", "263"). */
+  async function bySetNumber(set, cn) {
+    try {
+      const sc = await getJSON(`https://api.scryfall.com/cards/${encodeURIComponent(String(set).toLowerCase())}/${encodeURIComponent(String(cn))}`);
+      return { ...templateFromScryfall(sc, { qty: 1 }), setName: sc.set_name || '' };
+    } catch (e) {
+      if (e.status === 404) throw new Error(`No card ${set.toUpperCase()} ${cn} on Scryfall.`);
+      throw new Error(`Couldn't reach Scryfall (${e.message}).`);
+    }
+  }
+
   /* ------------------------------------------------- effect suggestions */
 
   const NUMWORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
@@ -442,7 +471,7 @@
     return { cards, refreshed };
   }
 
-  const api = { refreshTemplates, importDeck, searchTokens, getCard, parseText, archidektId, imageFromId, suggestEffects };
+  const api = { refreshTemplates, importDeck, searchTokens, getCard, printings, bySetNumber, parseText, archidektId, imageFromId, suggestEffects };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.MTGImporter = api;
 })(typeof window !== 'undefined' ? window : globalThis);

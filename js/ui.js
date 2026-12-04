@@ -251,15 +251,21 @@
       }
       if (b.dataset.backup) {
         const g = Store.loadGame(b.dataset.backup);
-        if (g) downloadJSON(g, `mtg-game-${g.id}-${new Date().toISOString().slice(0, 10)}.json`);
+        if (g) {
+          const imgs = window.MTGLibrary ? await window.MTGLibrary.loadGameImages(g.id) : null;
+          if (imgs) g.images = { ...imgs, ...(g.images || {}) };
+          downloadJSON(g, `mtg-game-${g.id}-${new Date().toISOString().slice(0, 10)}.json`);
+        }
       }
       if (b.dataset.del) {
         if (await confirmBox('Delete game?', 'This permanently deletes the saved game from this browser.', 'Delete', true)) {
           Store.deleteGame(b.dataset.del);
+          if (window.MTGLibrary) window.MTGLibrary.deleteGameImages(b.dataset.del);
           showLobby();
         }
       }
     });
+    $('#btn-decks').onclick = () => window.MTGDecks && window.MTGDecks.open();
     $('#restore-input').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       e.target.value = '';
@@ -269,6 +275,10 @@
         if (!g || !g.id || !Array.isArray(g.players) || !g.cards || !g.hostPlayerId) throw new Error('not a game file');
         if (Store.loadGame(g.id) && !(await confirmBox('Overwrite?', `A game with code ${esc(g.id)} already exists here. Replace it with the backup?`, 'Replace')))
           return;
+        if (window.MTGLibrary && g.images && Object.keys(g.images).length) {
+          await window.MTGLibrary.saveGameImages(g.id, g.images);
+          g.images = {};
+        }
         Store.saveGame(g);
         toast(`Restored "${g.name}".`);
         showLobby();
@@ -340,11 +350,18 @@
     return r;
   }
 
-  function startHost(code) {
+  async function startHost(code) {
     const g = Store.loadGame(code);
     if (!g) {
       showLobby();
       return toast(`No saved game with code ${code} in this browser. To join a friend's game, use "Join a friend's game".`, 'error');
+    }
+    // pictures for this game live in the database
+    try {
+      const imgs = window.MTGLibrary ? await window.MTGLibrary.loadGameImages(code) : null;
+      if (imgs) g.images = { ...imgs, ...(g.images || {}) };
+    } catch {
+      /* ignore */
     }
     session = new HostSession(g, { onState, onStatus, onMessage });
     if (wantPhone() && !Store.get('mtgtt.phoneHostTip'))
@@ -694,7 +711,7 @@
       `<div class="pile ${extra}"><div class="slot" data-drop="zone" data-zone-target="${zone}" data-pile="${zone}">${inner || label}</div>
         <div class="lbl">${label} <b>${count}</b></div></div>`;
     const libTop = mine.revealTop && mine.topCard && S.cards[mine.topCard];
-    const libInner = mine.libraryCount ? (libTop ? cardHTML(libTop, 'libtop') : '<div class="back">✦</div>') : '';
+    const libInner = mine.libraryCount ? (libTop ? cardHTML(libTop, 'libtop') : backHTML(mine.id)) : '';
     const gy = top(z.graveyard);
     const ex = top(z.exile);
     const cmd = z.command.map((id) => S.cards[id]).filter(Boolean);
@@ -915,14 +932,28 @@
     return html;
   }
 
+  /** The back of a card, in its owner's sleeves if they have some. */
+  function backHTML(ownerId, mark = '✦') {
+    const p = ownerId && S ? playerById(ownerId) : null;
+    const sl = p && p.sleeve;
+    if (!sl || (!sl.backColor && !sl.backImg)) return `<div class="back">${mark}</div>`;
+    const style = sl.backImg ? `background:#111 url('${esc(sl.backImg)}') center/cover` : `background:${esc(sl.backColor)}`;
+    return `<div class="back sleeved" style="${style}"></div>`;
+  }
+  /** Inner sleeve: a thin coloured border around the card (standard 66×91 mm sleeve on a 63×88 mm card). */
+  function sleeveRing(c) {
+    const p = c && c.owner && S ? playerById(c.owner) : null;
+    return p && p.sleeve && p.sleeve.inner ? `<div class="sleeve-ring" style="--si:${esc(p.sleeve.inner)}"></div>` : '';
+  }
+
   function cardInner(c) {
     if (!c) return '<div class="back">?</div>';
-    if (c.hidden) return `<div class="back">✦</div>${faceBadges(c)}`;
+    if (c.hidden) return `${sleeveRing(c)}${backHTML(c.owner)}${faceBadges(c)}`;
     const src = c.flipped && c.backImg ? c.backImg : c.img;
     const shownName = c.flipped && c.backName ? c.backName : c.name;
-    let html = src
+    let html = sleeveRing(c) + (src
       ? `<img src="${esc(src)}" alt="${esc(shownName)}" draggable="false" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'fallback',textContent:this.alt}))" ${c.faceDown ? 'style="opacity:.45;filter:grayscale(1)"' : ''}>`
-      : `<div class="fallback">${esc(shownName)}<span class="tl">${esc(c.manaCost || '')}</span><span class="tl">${esc(c.typeLine || '')}</span>${c.pt ? `<span class="tl">${esc(c.pt)}</span>` : ''}</div>`;
+      : `<div class="fallback">${esc(shownName)}<span class="tl">${esc(c.manaCost || '')}</span><span class="tl">${esc(c.typeLine || '')}</span>${c.pt ? `<span class="tl">${esc(c.pt)}</span>` : ''}</div>`);
     const tags = [];
     if (c.faceDown) tags.push('<span class="tag">face-down</span>');
     if (c.isToken) tags.push('<span class="tag token">token</span>');
@@ -2695,6 +2726,7 @@
     if (!c.hidden && c.zone !== 'library') items.push({ label: 'Edit card info…', fn: () => editCardDialog(c) });
     if (['battlefield', 'stack', 'reveal'].includes(c.zone))
       items.splice(1, 0, { label: (c.hl || []).includes(S.you) ? `Remove highlight${U.phone ? '' : '  (middle-click)'}` : `Highlight${U.phone ? '' : '  (middle-click)'}`, fn: () => act({ type: 'highlight', cardId: c.id }) });
+    if (!c.hidden && !c.isToken && window.MTGDecks) items.push({ label: 'Add to my collection', fn: () => window.MTGDecks.addToCollection(c) });
     if (c.isToken && !c.hidden) {
       items.push({ label: 'Upload a picture…', fn: () => uploadTokenPicture(c) });
       if (c.img && c.img.startsWith('data:')) items.push({ label: 'Remove uploaded picture', fn: () => act({ type: 'setTokenImage', cardId: c.id, upload: null }) });
@@ -3252,7 +3284,7 @@
     return out;
   }
 
-  function effectsDialog(c) {
+  function effectsDialog(c, onSave) {
     let list = JSON.parse(JSON.stringify(c.effects || []));
     dialog({
       title: `Effects: ${c.name}`,
@@ -3301,7 +3333,9 @@
         });
       },
     }).then(({ value }) => {
-      if (value === 'ok') act({ type: 'setEffects', cardId: c.id, effects: list });
+      if (value !== 'ok') return;
+      if (onSave) onSave(list);
+      else act({ type: 'setEffects', cardId: c.id, effects: list });
     });
   }
 
@@ -3455,6 +3489,7 @@
             ? `<div class="sect-title">Decks you imported before</div><div class="saved-decks">${saved
                 .map(
                   (d, i) => `<div class="saved-deck"><span class="nm">${esc(d.name)}</span><span class="muted small">${d.cards.reduce((s, c) => s + (c.qty || 1), 0)} cards</span>
+                    ${me() && me().deckName === d.name && S.turn.active ? `<button class="btn small" data-upd="${i}" title="Swap in new art, printings and effects without changing the game">Update art</button>` : ''}
                     <button class="btn small primary" data-use="${i}">Use</button><button class="btn small" data-rename="${i}">Rename</button><button class="btn small" data-remove="${i}">Remove</button></div>`,
                 )
                 .join('')}</div>`
@@ -3463,7 +3498,9 @@
         drawSaved();
 
         const load = async (deck) => {
-          const r = await act({ type: 'loadDeck', deck: withKnownEffects(deck) });
+          const ready = window.MTGDecks ? await window.MTGDecks.forGame(withKnownEffects(deck)) : withKnownEffects(deck);
+          if (!ready) return;
+          const r = await act({ type: 'loadDeck', deck: ready });
           if (!r.error) {
             toast(`Loaded "${deck.name}". Click "Start game" when everyone is ready.`);
             close(null);
@@ -3474,6 +3511,17 @@
           const b = e.target.closest('button');
           if (!b) return;
           const saved = savedDecks();
+          if (b.dataset.upd) {
+            const d = saved[Number(b.dataset.upd)];
+            const ready = window.MTGDecks ? await window.MTGDecks.forGame(d) : d;
+            if (!ready) return;
+            const r = await act({ type: 'updateDeckArt', deck: ready });
+            if (!r.error) {
+              toast('Deck art updated. Nothing else in the game changed.');
+              close(null);
+            }
+            return;
+          }
           if (b.dataset.use) {
             const d = saved[Number(b.dataset.use)];
             if (d.cards.some((c) => c.cmc === undefined || c.colors === undefined)) {
@@ -3541,6 +3589,7 @@
             imported.name = root.querySelector('#dk-name').value.trim() || imported.name;
             for (const c of imported.cards) c.effects = [];
             for (const r of report) if (!r.warn && r.checked) imported.cards[r.idx].effects.push(r.effect);
+            if (window.MTGDecks) await window.MTGDecks.applyCollection(imported.cards, savedDecks());
             rememberDeck(imported);
             return load(imported);
           }
@@ -4093,7 +4142,7 @@
     dieEl, animateDie, trackFlick, randomFlick, D20_SVG,
     leaveGame, copyInvite, startGameClick, playFromHand, resolveStack, isLandCard, handIndexAt, isEquipLike,
     paneLayout, fitTray, fitView, viewCenter, cardsBox, openCounterPanel, closeCounterPanel, libraryClick, revealDialog,
-    ICONS, enableGifDrop, rngDialog, inkFor, isCreatureNow, pileMoveDialog, copiesDialog, combatCardW, stackDrop, stackInfo, makeWiggle, isStackable, lifeDialog, turnLabel, turnElapsed, dieColor, editCardDialog, taxDialog, winBanner,
+    ICONS, backHTML, effectsDialog, savedDecks, saveDecks, rememberDeck, downloadJSON, FX_KEY, enableGifDrop, rngDialog, inkFor, isCreatureNow, pileMoveDialog, copiesDialog, combatCardW, stackDrop, stackInfo, makeWiggle, isStackable, lifeDialog, turnLabel, turnElapsed, dieColor, editCardDialog, taxDialog, winBanner,
     combatInfo, combatColumnHTML, combatTargetsHTML, combatBarHTML, combatDrop, combatDefenders, cardHTML, DEFAULT_Z, combatClick, setCombatDef, currentCombatDef, switchCombatDef,
   };
   window.MTGUI = U;

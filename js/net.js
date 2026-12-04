@@ -373,6 +373,8 @@
         want(c.backImg);
       }
       for (const e of view.log) if (e.gif) want(e.gif);
+      for (const u of view.myDeckImgs || []) want(u); // your own deck's pictures, ready before you draw them
+      for (const p of view.players) if (p.sleeve) want(p.sleeve.backImg);
       return out;
     }
 
@@ -383,7 +385,16 @@
 
     saveNow() {
       clearTimeout(this.saveTimer);
-      if (!Store.saveGame(this.game)) this.onStatus({ level: 'bad', text: 'Could not save the game in this browser (storage full or blocked).' });
+      // uploaded pictures go in the roomy database; the rest of the game in the quick little store
+      const imgs = this.game.images || {};
+      const lib = typeof window !== 'undefined' ? window.MTGLibrary : null;
+      const toSave = lib ? { ...this.game, images: {} } : this.game;
+      if (!Store.saveGame(toSave)) this.onStatus({ level: 'bad', text: 'Could not save the game in this browser (storage full or blocked).' });
+      const sig = Object.keys(imgs).sort().join(',');
+      if (lib && sig !== this.imgSig) {
+        this.imgSig = sig;
+        lib.saveGameImages(this.game.id, imgs).catch(() => this.onStatus({ level: 'bad', text: "Could not save this game's pictures (storage full?)." }));
+      }
     }
 
     destroy() {

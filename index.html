@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>MTG Tabletop</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="css/style.css?v=12" />
+  <link rel="stylesheet" href="css/style.css?v=13" />
   <script>
     // If anything breaks, show a small message (with a close button) instead of a blank screen.
     window.addEventListener('error', function (e) {
@@ -69,6 +69,12 @@
           <button class="btn primary" type="submit">Join</button>
         </form>
         <div id="recent-joins"></div>
+      </section>
+
+      <section class="panel wide">
+        <h2>Your decks</h2>
+        <p class="muted small">Change printings, add custom art (pictures or MPCFill .xml), sleeves, effects, and re-paste decklists.</p>
+        <button class="btn primary" id="btn-decks">View decks</button>
       </section>
 
       <section class="panel wide">
@@ -160,10 +166,12 @@
   <div id="modal-root"></div>
   <div id="toasts" class="toasts"></div>
 
-  <script src="js/engine.js?v=12"></script>
-  <script src="js/importer.js?v=12"></script>
-  <script src="js/net.js?v=12"></script>
-  <script src="js/ui.js?v=12"></script>
-  <script src="js/phone.js?v=12"></script>
+  <script src="js/engine.js?v=13"></script>
+  <script src="js/importer.js?v=13"></script>
+  <script src="js/library.js?v=13"></script>
+  <script src="js/net.js?v=13"></script>
+  <script src="js/ui.js?v=13"></script>
+  <script src="js/decks.js?v=13"></script>
+  <script src="js/phone.js?v=13"></script>
 </body>
 </html>

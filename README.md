@@ -16,6 +16,7 @@ A free, browser-based tabletop for playing **Magic: The Gathering** with up to 4
 - **Land & artifact stacks** (drop one on another, wiggle to break off), **edit card info** (new base P/T, types, text), editable **commander tax**.
 - **Turns counted by round** (1.1, 1.2, 2.1…) with a turn timer and how long each turn took in the log.
 - **Players can be out**: "I'm out" turns their panel dark red, they can keep messing with their own cards (not logged), and the last player standing gets a win banner with confetti made of the losers' torn-up cards.
+- **Deck viewer** (lobby → View decks): cards grouped like Archidekt, change printings, custom art (upload pictures or an MPCFill .xml), sleeves, effects, a cover card, and re-paste decklists. Art lives in the browser's database; use Export / Import backup to move it between devices.
 - **Rules aren't enforced.** Like a real table, you're in charge. Every card links to its Scryfall page for rulings.
 
 👉 **New here? Follow [docs/SETUP.md](docs/SETUP.md)** to put it on GitHub Pages (one time) and see what to do each time you play.

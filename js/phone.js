@@ -612,7 +612,7 @@
     const sig = `${me.libraryCount}|${gy ? gy.id : ''}|${libTop ? libTop.id : ''}|${me.zones.exile.length}|${me.zones.command.length}`;
     if (box.dataset.sig === sig) return;
     box.dataset.sig = sig;
-    box.innerHTML = `<button class="ppile" data-pile="library" data-lib="${me.id}">${libTop && libTop.img ? `<img src="${esc(libTop.img)}" alt="">` : '<div class="back">✦</div>'}<span class="pp-n">${me.libraryCount}</span></button>
+    box.innerHTML = `<button class="ppile" data-pile="library" data-lib="${me.id}">${libTop && libTop.img ? `<img src="${esc(libTop.img)}" alt="">` : U.backHTML(me.id)}<span class="pp-n">${me.libraryCount}</span></button>
       <button class="ppile" data-pile="graveyard">${gy ? (gy.img ? `<img src="${esc(gy.img)}" alt="">` : `<span class="pp-t">${esc(gy.name)}</span>`) : '<span class="pp-t">Graveyard</span>'}<span class="pp-n">${me.zones.graveyard.length}</span></button>
       <button class="pother" data-pile="other">Other zones</button>`;
   }
@@ -823,7 +823,7 @@
     const col = (zone, label, count, inner) =>
       `<div class="pzone" data-zone="${zone}"><div class="pz-card">${inner || `<span class="muted">${label}</span>`}</div><div class="pz-label">${label} <b>${count}</b></div></div>`;
     const libTop = me.revealTop && me.topCard && S.cards[me.topCard];
-    let html = col('library', 'Library', me.libraryCount, me.libraryCount ? (libTop ? `<img src="${esc(libTop.img)}" alt="">` : '<div class="back">✦</div>') : '');
+    let html = col('library', 'Library', me.libraryCount, me.libraryCount ? (libTop ? `<img src="${esc(libTop.img)}" alt="">` : U.backHTML(me.id)) : '');
     const gy = top(z.graveyard);
     const ex = top(z.exile);
     html += col('graveyard', 'Graveyard', z.graveyard.length, gy && gy.img ? `<img src="${esc(gy.img)}" alt="">` : gy ? `<span>${esc(gy.name)}</span>` : '');

@@ -86,22 +86,68 @@ const num = (v, min, max, dflt) => {
 };
 const SCRYFALL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UPLOAD_REF = /^upl:[0-9a-f]{6,16}$/; // a picture someone uploaded, kept in game.images
-const safeImg = (u) => (typeof u === 'string' && ((u.startsWith('https://cards.scryfall.io/') && u.length < 300) || UPLOAD_REF.test(u)) ? u : null);
+/** Custom art linked from Google Drive (MPCFill uses Drive file ids). */
+const DRIVE_IMG = /^https:\/\/(drive\.google\.com\/thumbnail\?id=[\w-]{10,90}(&sz=w\d{2,4})?|lh3\.googleusercontent\.com\/d\/[\w-]{10,90}(=w\d{2,4})?)$/;
+const safeImg = (u) =>
+  typeof u === 'string' && ((u.startsWith('https://cards.scryfall.io/') && u.length < 300) || UPLOAD_REF.test(u) || DRIVE_IMG.test(u)) ? u : null;
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const IMAGE_DATA = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
-const MAX_IMAGE_CHARS = 200000;
+const MAX_IMAGE_CHARS = 320000;
 /** GIFs from these sites can be dragged into the chat as links. */
 const GIF_HOSTS = /^https:\/\/(media\d*\.giphy\.com|i\.giphy\.com|media\.tenor\.com|c\.tenor\.com|i\.imgur\.com)\/[^\s"'<>]+$/i;
-/** Store an uploaded picture; returns its "upl:…" reference. */
+/** Store an uploaded picture; returns its "upl:…" reference (the same picture is stored once). */
 function storeImage(game, data) {
   if (typeof data !== 'string' || data.length > MAX_IMAGE_CHARS || !IMAGE_DATA.test(data)) fail('That picture is too big or not an image.');
   game.images = game.images || {};
-  const used = new Set();
-  for (const c of Object.values(game.cards)) for (const k of ['img', 'backImg']) if (UPLOAD_REF.test(c[k] || '')) used.add(c[k].slice(4));
-  for (const id of Object.keys(game.images)) if (!used.has(id)) delete game.images[id]; // tidy up pictures nobody uses
-  if (Object.keys(game.images).length >= 60) fail('Too many uploaded pictures in this game.');
+  for (const [id, d] of Object.entries(game.images)) if (d === data) return `upl:${id}`;
+  if (Object.keys(game.images).length >= 600) tidyImages(game);
+  if (Object.keys(game.images).length >= 600) fail('Too many uploaded pictures in this game.');
   const id = rid(5);
   game.images[id] = data;
   return `upl:${id}`;
+}
+/** Forget uploaded pictures that no card, deck or sleeve uses any more. */
+function tidyImages(game) {
+  if (!game.images) return;
+  const used = new Set();
+  const see = (u) => {
+    if (typeof u === 'string' && UPLOAD_REF.test(u)) used.add(u.slice(4));
+  };
+  for (const c of Object.values(game.cards)) {
+    see(c.img);
+    see(c.backImg);
+  }
+  for (const p of game.players) {
+    for (const t of (p.deck && p.deck.cards) || []) {
+      see(t.img);
+      see(t.backImg);
+    }
+    if (p.sleeve) see(p.sleeve.backImg);
+  }
+  for (const id of Object.keys(game.images)) if (!used.has(id)) delete game.images[id];
+}
+/**
+ * A deck from the deck editor can carry its own pictures: `uploads` maps a key to image data,
+ * and cards/sleeves refer to them as "local:<key>". Store them and swap in the game references.
+ */
+function resolveDeckUploads(game, deck) {
+  const ups = deck && deck.uploads && typeof deck.uploads === 'object' ? deck.uploads : {};
+  const keys = Object.keys(ups).slice(0, 300);
+  const map = {};
+  for (const k of keys) map[`local:${k}`] = storeImage(game, ups[k]);
+  const swap = (u) => (typeof u === 'string' && u.startsWith('local:') ? map[u] || null : u);
+  const cards = (Array.isArray(deck.cards) ? deck.cards : []).map((t) => (t && typeof t === 'object' ? { ...t, img: swap(t.img), backImg: swap(t.backImg) } : t));
+  let sleeve = null;
+  if (deck.sleeve && typeof deck.sleeve === 'object') {
+    const b = swap(deck.sleeve.back);
+    sleeve = {
+      backColor: HEX_COLOR.test(deck.sleeve.back || '') ? deck.sleeve.back.toLowerCase() : null,
+      backImg: safeImg(b),
+      inner: HEX_COLOR.test(deck.sleeve.inner || '') ? deck.sleeve.inner.toLowerCase() : null,
+    };
+    if (!sleeve.backColor && !sleeve.backImg && !sleeve.inner) sleeve = null;
+  }
+  return { cards, sleeve };
 }
 const safeScryfallUrl = (u) => (typeof u === 'string' && u.startsWith('https://scryfall.com/') && u.length < 400 ? u : null);
 
@@ -2175,13 +2221,16 @@ function applyActionInner(game, actor, a, opts = {}) {
 
     case 'loadDeck': {
       const deck = a.deck || {};
-      const cards = (Array.isArray(deck.cards) ? deck.cards : []).map(cleanTemplate).filter(Boolean);
+      const res = resolveDeckUploads(game, deck);
+      const cards = res.cards.map(cleanTemplate).filter(Boolean);
       const total = cards.reduce((s, c) => s + c.qty, 0);
       if (!total) fail('That deck has no cards.');
       if (total > MAX_DECK_CARDS) fail(`Decks are limited to ${MAX_DECK_CARDS} cards.`);
       actor.deck = { name: str(deck.name, 80) || 'Deck', cards };
       actor.deckName = actor.deck.name;
+      actor.sleeve = res.sleeve;
       buildDeck(game, actor);
+      tidyImages(game);
       addLog(game, `${actor.name} loaded the deck "${actor.deckName}" (${total} cards).`);
       break;
     }
@@ -2382,12 +2431,54 @@ function applyActionInner(game, actor, a, opts = {}) {
       break;
     }
 
+    case 'updateDeckArt': {
+      // swap in new art / printings / effects from an edited deck without touching the board
+      if (!actor.deck) fail('Load a deck first.');
+      const deck = a.deck || {};
+      const res = resolveDeckUploads(game, deck);
+      const cards = res.cards.map(cleanTemplate).filter(Boolean);
+      const count = (list) => {
+        const m = {};
+        for (const c of list) m[c.name] = (m[c.name] || 0) + c.qty;
+        return m;
+      };
+      const was = count(actor.deck.cards);
+      const now = count(cards);
+      const names = new Set([...Object.keys(was), ...Object.keys(now)]);
+      const diff = [...names].filter((n) => was[n] !== now[n]);
+      if (diff.length) {
+        tidyImages(game);
+        fail(`The card list is different (${diff.slice(0, 4).join(', ')}${diff.length > 4 ? '…' : ''}). Only art, printings and effects can be updated mid-game.`);
+      }
+      const byName = {};
+      for (const t of cards) byName[t.name] = t;
+      for (const t of actor.deck.cards) {
+        const n = byName[t.name];
+        if (!n) continue;
+        for (const k of ['img', 'backImg', 'scryfallId', 'set', 'cn', 'scryfallUri', 'effects']) t[k] = n[k];
+      }
+      let changed = 0;
+      for (const c of Object.values(game.cards)) {
+        if (c.owner !== actor.id || c.isToken) continue;
+        const n = byName[c.name];
+        if (!n) continue;
+        for (const k of ['img', 'backImg', 'scryfallId', 'set', 'cn', 'scryfallUri']) c[k] = n[k];
+        c.effects = JSON.parse(JSON.stringify(n.effects || []));
+        changed++;
+      }
+      actor.sleeve = res.sleeve;
+      tidyImages(game);
+      addLog(game, `${actor.name} updated their deck's art and printings (${changed} cards).`);
+      break;
+    }
+
     case 'setTokenImage': {
       const c = needCard(game, a.cardId);
       if (!c.isToken) fail('Only tokens can have an uploaded picture.');
       const ref = a.upload ? storeImage(game, a.upload) : null;
       if (c.flipped && c.backName) c.backImg = ref;
       else c.img = ref;
+      tidyImages(game);
       addLog(game, `${actor.name} ${ref ? 'gave' : 'removed the picture from'} ${c.name}${ref ? ' a new picture' : ''}.`);
       break;
     }
@@ -2577,6 +2668,7 @@ function viewFor(game, viewerId, connectedIds = new Set()) {
       bfColor: p.bfColor || null,
       out: !!p.out,
       autoStack: !!p.autoStack,
+      sleeve: p.sleeve || null,
       stacks: Object.values(p.stacks || {}).map((arr) => arr.slice()),
       shuffleSeq: p.shuffleSeq || 0,
       handCount: p.zones.hand.length,
@@ -2617,6 +2709,13 @@ function viewFor(game, viewerId, connectedIds = new Set()) {
     order: turnOrder(game),
     setup: game.setup,
     winner: game.winner || null,
+    // the viewer's own deck: its pictures can be loaded before they're drawn
+    myDeckImgs: (() => {
+      const me = game.players.find((p) => p.id === viewerId);
+      const out = [];
+      for (const t of (me && me.deck && me.deck.cards) || []) for (const u of [t.img, t.backImg]) if (u && !out.includes(u)) out.push(u);
+      return out;
+    })(),
     now: Date.now(),
     combat,
     reveal: game.reveal,
@@ -2734,6 +2833,7 @@ const api = {
   REACTIONS,
   STACK_STEP,
   UPLOAD_REF,
+  DRIVE_IMG,
   sharesCreatureType,
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;

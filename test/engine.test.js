@@ -747,3 +747,32 @@ test('effects can reach non-creature permanents (artifacts, lands, any permanent
   const I = require('../js/importer.js');
   assert.equal(I.suggestEffects({ name: 'X', oracle: 'Artifacts you control have hexproof.' }).suggestions[0].effect.of, 'artifact');
 });
+
+test('deck uploads, Drive art, sleeves, updating deck art mid-game', () => {
+  const g = E.createGame({ name: 'T' });
+  const a = E.joinGame(g, 'A').player;
+  const pic = 'data:image/jpeg;base64,' + 'B'.repeat(300);
+  const drive = 'https://drive.google.com/thumbnail?id=1lalh5HVKOiUE9OoZjAjhmT9j-8zz6Rt3&sz=w600';
+  E.applyAction(g, a, { type: 'loadDeck', deck: { name: 'D', sleeve: { back: 'local:s', inner: '#ff0000' }, uploads: { k1: pic, s: pic }, cards: [
+    { name: 'Sol Ring', qty: 1, img: drive },
+    { name: 'Bear', qty: 3, img: 'local:k1' },
+  ] } });
+  const sol = Object.values(g.cards).find((c) => c.name === 'Sol Ring');
+  const bear = Object.values(g.cards).find((c) => c.name === 'Bear');
+  assert.equal(sol.img, drive);
+  assert.match(bear.img, E.UPLOAD_REF);
+  assert.equal(Object.keys(g.images).length, 1); // same picture stored once
+  assert.equal(a.sleeve.inner, '#ff0000');
+  assert.match(a.sleeve.backImg, E.UPLOAD_REF);
+  assert.ok(E.viewFor(g, a.id).myDeckImgs.includes(drive));
+  // move a card so we can check the board is untouched
+  E.applyAction(g, a, { type: 'move', cardId: bear.id, to: 'battlefield' });
+  const order = a.zones.library.slice();
+  const pic2 = 'data:image/jpeg;base64,' + 'C'.repeat(300);
+  assert.throws(() => E.applyAction(g, a, { type: 'updateDeckArt', deck: { name: 'D', cards: [{ name: 'Sol Ring', qty: 1 }] } }), /card list is different/);
+  E.applyAction(g, a, { type: 'updateDeckArt', deck: { name: 'D', uploads: { z: pic2 }, cards: [{ name: 'Sol Ring', qty: 1, img: 'local:z' }, { name: 'Bear', qty: 3, img: 'local:z' }] } });
+  assert.equal(bear.zone, 'battlefield');
+  assert.deepEqual(a.zones.library, order);
+  assert.equal(g.images[bear.img.slice(4)], pic2);
+  assert.equal(Object.keys(g.images).length, 1); // the old picture was tidied away
+});
