@@ -94,18 +94,34 @@
       cv.width = W;
       cv.height = H;
       const ctx = cv.getContext('2d');
-      const sc = Math.max(W / img.width, H / img.height);
-      const w = img.width * sc;
-      const h = img.height * sc;
+      // MPC print files have a 1/8" bleed all round (2.72 × 3.70 in for a 2.48 × 3.46 in card): trim it
+      let sx = 0;
+      let sy = 0;
+      let sw = img.width;
+      let sh = img.height;
+      if (hasBleed(img.width, img.height)) {
+        sx = img.width * BLEED_X;
+        sy = img.height * BLEED_Y;
+        sw = img.width - 2 * sx;
+        sh = img.height - 2 * sy;
+      }
+      const sc = Math.max(W / sw, H / sh);
+      const w = sw * sc;
+      const h = sh * sc;
       ctx.fillStyle = '#111';
       ctx.fillRect(0, 0, W, H);
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+      ctx.drawImage(img, sx, sy, sw, sh, (W - w) / 2, (H - h) / 2, w, h);
       return cv.toDataURL('image/jpeg', q);
     } finally {
       URL.revokeObjectURL(url);
     }
   }
+
+  /** Print-ready (bleed) images are 2.72 × 3.70 in; a card is 2.48 × 3.46 in. */
+  const BLEED_X = 0.12 / 2.72;
+  const BLEED_Y = 0.12 / 3.7;
+  const hasBleed = (w, h) => Math.abs(w / h - 2.72 / 3.7) < 0.008;
 
   /* ------------------------------------------------------ collection */
 

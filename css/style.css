@@ -907,3 +907,12 @@ body.phone-mode .log .e .rx-add { opacity: .55; }
 .mo-row .mo-l { flex: 1; } .mo-grip { color: var(--muted); }
 .ht-area { justify-content: center; padding: 34px 24px; min-height: 230px; }
 .ht-out { min-width: 200px; }
+/* MPCFill art from Google Drive is a print file with a 1/8" bleed (2.72 x 3.70 in around a 2.48 x 3.46 in card):
+   clip the bleed off and scale the rest back up so it fills the card without stretching */
+img[src*="drive.google.com/thumbnail"], img[src*="googleusercontent.com/d/"] {
+  object-fit: fill !important;
+  clip-path: inset(3.24% 4.41% round 4.6% / 3.4%);
+  scale: 1.0968 1.0694;
+}
+.dk-card img[src*="drive.google.com/thumbnail"], .dk-deck img[src*="drive.google.com/thumbnail"], #preview img[src*="drive.google.com/thumbnail"], .dk-cd-img img[src*="drive.google.com/thumbnail"] { aspect-ratio: 63 / 88; height: auto; }
+.dk-cd-img img { aspect-ratio: 63 / 88; object-fit: cover; }

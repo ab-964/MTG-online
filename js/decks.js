@@ -214,7 +214,7 @@
       <p class="muted small dk-hint">Click a card to change its printing, custom art or effects. Drop picture files or an MPCFill .xml anywhere here: cards are matched by name.</p>
       ${sections.join('')}
       <section class="dk-sec"><h3>Decklist</h3>
-        <p class="muted small">Paste a new list from Archidekt to replace this deck. Cards that are still in it keep their printing, custom art and effects.</p>
+        <p class="muted small">Paste a new list from Archidekt to replace this deck. Lines with a set code (like "1x Sol Ring (c21) 263") set that printing; cards still in the deck keep their custom art and effects.</p>
         <textarea id="dk-list" class="dk-list">${esc(deckText(d))}</textarea>
         <div class="row gap"><button class="btn primary" data-dk="replace">Replace deck with this list</button><span id="dk-msg" class="muted small"></span></div></section>`;
   }
@@ -468,18 +468,35 @@
   }
 
   /** Grid of your custom art + "+" to add. Resolves with an art ref or null. */
+  /** Does this art belong to that card? (saved for it, or named like it) */
+  const artIsFor = (a, name) => {
+    const key = L.normName(name);
+    const front = L.normName(String(name).split('//')[0]);
+    const k = a.card ? L.normName(a.card) : L.nameFromFile(a.name);
+    return k === key || k === front;
+  };
   async function artPicker(forName) {
-    const arts = await L.listArts();
-    const key = forName ? L.normName(forName) : '';
-    // pictures that look like this card first
-    arts.sort((a, b) => (L.nameFromFile(b.name) === key) - (L.nameFromFile(a.name) === key));
-    const tiles = await Promise.all(arts.map(async (a) => `<button class="dk-card pick" data-pick="${a.id}" title="${esc(a.name || '')}"><img src="${esc(await srcFor(a))}" alt="" loading="lazy"></button>`));
+    const all = await L.listArts();
+    const mine = forName ? all.filter((a) => artIsFor(a, forName)) : all;
+    const tile = async (a) => `<button class="dk-card pick" data-pick="${a.id}" title="${esc(a.name || '')}"><img src="${esc(await srcFor(a))}" alt="" loading="lazy"></button>`;
+    const tiles = await Promise.all(mine.map(tile));
     const { value } = await dialog({
       title: forName ? `Custom art: ${forName}` : 'Custom art',
       wide: true,
-      body: `<div class="dk-grid picker"><label class="dk-card add file-btn" title="Upload pictures">＋<input type="file" id="ap-file" accept="image/*" multiple hidden></label>${tiles.join('')}</div>`,
+      body: `<div class="dk-grid picker" id="ap-grid"><label class="dk-card add file-btn" title="Upload pictures for this card">＋<input type="file" id="ap-file" accept="image/*" multiple hidden></label>${tiles.join('')}</div>
+        ${forName ? `<p class="muted small" style="margin:6px 0 0">${mine.length ? `Art you've added for ${esc(forName)}.` : `No art for ${esc(forName)} yet: press ＋ to upload some.`} <button class="btn tiny" id="ap-all" type="button">Show all my art (${all.length})</button></p>` : ''}`,
       buttons: [{ label: 'Cancel', value: null }],
       onMount(root, closeDlg) {
+        const allBtn = root.querySelector('#ap-all');
+        if (allBtn)
+          allBtn.addEventListener('click', async () => {
+            const grid = root.querySelector('#ap-grid');
+            const add = grid.querySelector('.add');
+            grid.innerHTML = '';
+            grid.appendChild(add);
+            grid.insertAdjacentHTML('beforeend', (await Promise.all(all.map(tile))).join(''));
+            allBtn.remove();
+          });
         root.addEventListener('click', (e) => {
           const b = e.target.closest('[data-pick]');
           if (!b) return;
@@ -491,7 +508,7 @@
           let last = null;
           for (const f of files) {
             try {
-              last = await L.addArt({ kind: 'local', name: f.name, data: await L.fileToData(f) });
+              last = await L.addArt({ kind: 'local', name: f.name, data: await L.fileToData(f), ...(forName ? { card: forName } : {}) });
             } catch (err) {
               toast(err.message, 'error');
             }
@@ -589,9 +606,9 @@
     const seen = new Set();
     for (const f of pics) {
       try {
-        const art = await L.addArt({ kind: 'local', name: f.name, data: await L.fileToData(f) });
         const key = L.nameFromFile(f.name);
         const c = byKey.get(key) || [...byKey.entries()].find(([k]) => k.startsWith(`${key} `) || key.startsWith(`${k} `))?.[1];
+        const art = await L.addArt({ kind: 'local', name: f.name, data: await L.fileToData(f), ...(c ? { card: c.name } : {}) });
         if (c && !seen.has(c.name)) {
           seen.add(c.name);
           c.art = { kind: 'local', id: art.id };
@@ -623,8 +640,8 @@
     const unmatched = [];
     let n = 0;
     for (const f of order.fronts) {
-      const art = await L.addArt({ kind: 'drive', name: f.name, driveId: f.driveId });
       const c = findCard(f);
+      const art = await L.addArt({ kind: 'drive', name: f.name, driveId: f.driveId, ...(c ? { card: c.name } : {}) });
       if (!c) {
         unmatched.push(f.name || f.query);
         continue;
@@ -637,8 +654,8 @@
     }
     let backs = 0;
     for (const bk of order.backs) {
-      await L.addArt({ kind: 'drive', name: bk.name, driveId: bk.driveId });
       const c = bk.slots.map((sl) => slotCard.get(sl)).find(Boolean);
+      await L.addArt({ kind: 'drive', name: bk.name, driveId: bk.driveId, ...(c ? { card: c.name } : {}) });
       if (c && (c.backImg || c.backName)) {
         c.backArt = { kind: 'drive', driveId: bk.driveId };
         backs++;
@@ -666,21 +683,33 @@
     const msg = $('#dk-msg');
     msg.textContent = 'Importing…';
     try {
-      const res = await I.importDeck($('#dk-list').value, (t) => (msg.textContent = t));
+      const text = $('#dk-list').value;
+      const res = await I.importDeck(text, (t) => (msg.textContent = t));
+      // which lines named an exact printing, e.g. "1x Sol Ring (c21) 263"
+      const withPrinting = new Set();
+      try {
+        for (const e of I.parseText(text).entries) if (e.set) withPrinting.add(L.normName(e.name));
+      } catch {
+        /* ignore */
+      }
       const old = new Map(d.cards.map((c) => [c.name, c]));
+      let reprinted = 0;
       const cards = res.cards.map((c) => {
         const o = old.get(c.name);
         if (!o) return c;
-        // keep what you set up for cards that are still in the deck
+        // keep what you set up for cards still in the deck; a printing in the list wins over the old one
         const keep = { ...c };
-        for (const k of ['scryfallId', 'set', 'cn', 'img', 'backImg', 'scryfallUri', 'art', 'backArt', 'effects']) if (o[k] !== undefined) keep[k] = o[k];
+        const listed = withPrinting.has(L.normName(c.name)) || withPrinting.has(L.normName(c.name.split('//')[0]));
+        const fields = listed ? ['art', 'backArt', 'effects', 'clickTap'] : ['scryfallId', 'set', 'cn', 'img', 'backImg', 'scryfallUri', 'art', 'backArt', 'effects', 'clickTap'];
+        for (const k of fields) if (o[k] !== undefined) keep[k] = o[k];
+        if (listed && (o.set !== c.set || String(o.cn) !== String(c.cn))) reprinted++;
         return keep;
       });
       await applyCollection(cards, decks());
       d.cards = cards;
       saveDeck(d);
       msg.textContent = '';
-      toast(`"${d.name}" now has ${res.total} cards.${res.missing.length ? ` Not found on Scryfall: ${res.missing.join(', ')}` : ''}`);
+      toast(`"${d.name}" now has ${res.total} cards${reprinted ? `, ${reprinted} with a new printing` : ''}.${res.missing.length ? ` Not found on Scryfall: ${res.missing.join(', ')}` : ''}`);
       draw();
     } catch (err) {
       msg.textContent = '';
