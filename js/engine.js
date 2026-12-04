@@ -2126,6 +2126,24 @@ function applyActionInner(game, actor, a, opts = {}) {
       addLog(game, `${actor.name} ${actor.handRevealed ? 'revealed' : 'hid'} their hand.`);
       break;
 
+    case 'copyDeck': {
+      // a private copy of someone's loaded deck (decklist, printings, art, effects, sleeves), for saving
+      const p = needPlayer(game, a.playerId);
+      if (!p.deck) fail(`${p.name} hasn't loaded a deck.`);
+      const images = {};
+      const keep = (u) => {
+        if (typeof u === 'string' && UPLOAD_REF.test(u) && game.images && game.images[u.slice(4)]) images[u] = game.images[u.slice(4)];
+      };
+      for (const t of p.deck.cards) {
+        keep(t.img);
+        keep(t.backImg);
+      }
+      if (p.sleeve) keep(p.sleeve.backImg);
+      result.private = { deckCopy: { name: p.deck.name, owner: p.name, cards: JSON.parse(JSON.stringify(p.deck.cards)), sleeve: p.sleeve ? { ...p.sleeve } : null, images } };
+      result.noChange = true;
+      break;
+    }
+
     case 'viewZone': {
       // Private look at a hidden zone. The cards are returned only to the requester.
       const p = needPlayer(game, a.playerId || actor.id);

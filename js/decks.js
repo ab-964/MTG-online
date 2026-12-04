@@ -878,5 +878,54 @@
     return { name: deck.name, cards, sleeve, uploads };
   }
 
-  window.MTGDecks = { open, close, forGame, applyCollection, addToCollection };
+  /** Save a copy of another player's loaded deck (everything: list, printings, art, effects, sleeves). */
+  async function copyDeckOf(pid) {
+    const p = U.S && U.S.players.find((x) => x.id === pid);
+    const r = await U.act({ type: 'copyDeck', playerId: pid });
+    const dc = r && r.private && r.private.deckCopy;
+    if (!dc) return;
+    try {
+      const artFor = async (u, name) => {
+        if (!u) return null;
+        if (u.startsWith('upl:') && dc.images[u]) return { kind: 'local', id: (await L.addArt({ kind: 'local', name: `${name}.jpg`, data: dc.images[u], card: name })).id };
+        const m = /drive\.google\.com\/thumbnail\?id=([\w-]+)/.exec(u) || /googleusercontent\.com\/d\/([\w-]+)/.exec(u);
+        if (m) return { kind: 'drive', driveId: (await L.addArt({ kind: 'drive', name, driveId: m[1], card: name })).driveId };
+        return null;
+      };
+      const cards = [];
+      for (const t of dc.cards) {
+        const c = { ...t };
+        const front = await artFor(t.img, t.name);
+        if (front) {
+          c.art = front;
+          c.img = t.scryfallId ? I.imageFromId(t.scryfallId) : null;
+        }
+        const back = await artFor(t.backImg, t.backName || t.name);
+        if (back) {
+          c.backArt = back;
+          c.backImg = t.scryfallId ? I.imageFromId(t.scryfallId, 'back') : null;
+        }
+        cards.push(c);
+      }
+      let sleeve = null;
+      if (dc.sleeve) {
+        sleeve = { backColor: dc.sleeve.backColor || '#2b3a67', inner: dc.sleeve.inner || '' };
+        const b = await artFor(dc.sleeve.backImg, `${dc.name} sleeve`);
+        if (b) sleeve.backArt = b;
+      }
+      // a name that doesn't replace one of your decks
+      const base = `${dc.owner || (p && p.name) || 'Their'}'s ${dc.name}`;
+      const names = new Set(decks().map((d) => d.name));
+      let name = base;
+      for (let i = 2; names.has(name); i++) name = `${base} (${i})`;
+      const list = decks();
+      list.unshift({ name, cards, ...(sleeve ? { sleeve } : {}) });
+      if (!U.saveDecks(list)) return toast("Couldn't save it: this browser's quick storage is full. Delete old games in the lobby.", 'error');
+      toast(`Saved "${name}" to your decks (lobby → View decks).`);
+    } catch (err) {
+      toast(`Couldn't save that deck (${err.message}).`, 'error');
+    }
+  }
+
+  window.MTGDecks = { open, close, forGame, applyCollection, addToCollection, copyDeckOf };
 })();

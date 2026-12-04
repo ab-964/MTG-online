@@ -787,3 +787,17 @@ test('click-taps preference follows every copy and the deck', () => {
   assert.ok(a.deck.cards[0].clickTap);
 
 });
+
+test('copying an opponent\'s deck returns it privately, art included', () => {
+  const g = E.createGame({ name: 'T' });
+  const a = E.joinGame(g, 'A').player;
+  const b = E.joinGame(g, 'B').player;
+  const pic = 'data:image/jpeg;base64,' + 'D'.repeat(200);
+  E.applyAction(g, b, { type: 'loadDeck', deck: { name: 'Dragons', sleeve: { back: '#112233', inner: '#ff0000' }, uploads: { k: pic }, cards: [{ name: 'Bear', qty: 2, img: 'local:k', effects: [{ kind: 'pt', who: 'self', p: 1, t: 1 }] }] } });
+  const r = E.applyAction(g, a, { type: 'copyDeck', playerId: b.id });
+  assert.equal(r.private.deckCopy.name, 'Dragons');
+  assert.equal(r.private.deckCopy.cards[0].effects.length, 1);
+  assert.equal(r.private.deckCopy.images[r.private.deckCopy.cards[0].img], pic);
+  assert.equal(r.private.deckCopy.sleeve.inner, '#ff0000');
+  assert.throws(() => E.applyAction(g, b, { type: 'copyDeck', playerId: E.joinGame(g, 'C').player.id }), /hasn't loaded/);
+});

@@ -786,6 +786,9 @@
         { sep: true },
         { label: 'Drop a d20 on my battlefield', icon: I.die, fn: () => { setView('bf'); U.act({ type: 'placeDie' }); } },
         { label: 'Random number…', icon: I.die, fn: () => { setView('bf'); U.rngDialog(); } },
+        ...S.players
+          .filter((p) => p.id !== S.you && p.deckName && window.MTGDecks)
+          .map((p) => ({ label: `Save a copy of ${p.name}'s deck`, icon: I.deck, fn: () => window.MTGDecks.copyDeckOf(p.id) })),
         { label: 'Create token…', icon: I.token, fn: () => U.tokenDialog(S.you) },
         { label: 'Proliferate…', icon: I.prolif, fn: () => { setView('bf'); U.startProliferate(); } },
         { label: 'Undo', icon: I.undo, fn: () => U.act({ type: 'undo' }) },

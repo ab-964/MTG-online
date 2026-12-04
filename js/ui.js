@@ -643,6 +643,7 @@
         <button class="btn tiny" data-act="pc" data-pid="${p.id}" data-name="${esc(k)}" data-d="-1">−</button>
         <button class="btn tiny" data-act="pc" data-pid="${p.id}" data-name="${esc(k)}" data-d="1">+</button></div>`);
     if (!compact) rows.push(`<button class="btn small" data-act="pc-add" data-pid="${p.id}">+ player counter</button>`);
+    if (!isMe && p.deckName && window.MTGDecks) rows.push(`<button class="btn small" data-act="copydeck" data-pid="${p.id}" title="Save their deck (cards, art, effects, sleeves) to your decks">Save a copy of this deck</button>`);
     if (isMe && !compact && S.turn.active) rows.push(`<button class="btn small ${p.out ? '' : 'out-btn'}" data-act="out">${p.out ? 'Back in the game' : "I'm out"}</button>`);
 
     if (S.format === 'commander' && !compact) {
@@ -966,7 +967,7 @@
 
   function cardInner(c) {
     if (!c) return '<div class="back">?</div>';
-    if (c.hidden) return `${sleeveRing(c)}${backHTML(c.owner)}${faceBadges(c)}`;
+    if (c.hidden) return `${backHTML(c.owner)}${faceBadges(c)}`;
     const src = c.flipped && c.backImg ? c.backImg : c.img;
     const shownName = c.flipped && c.backName ? c.backName : c.name;
     let html = sleeveRing(c) + (src
@@ -4351,6 +4352,9 @@
         break;
       case 'setlife':
         lifeDialog(pid);
+        break;
+      case 'copydeck':
+        window.MTGDecks.copyDeckOf(pid);
         break;
       case 'out': {
         const m = me();
