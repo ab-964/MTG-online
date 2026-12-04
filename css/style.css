@@ -921,3 +921,7 @@ img[src*="drive.google.com/thumbnail"], img[src*="googleusercontent.com/d/"] {
 .dk-cd-img img { aspect-ratio: 63 / 88; object-fit: cover; }
 .dk-badges .b.flip { cursor: pointer; font-size: 14px; padding: 0 6px; }
 .dk-badges .b.flip:hover, .dk-badges .b.flip.on { background: #2f5d9a; }
+/* card window in the deck editor: the picture keeps card proportions (don't stretch to the options column's height) */
+.dk-cd-img { align-self: flex-start; align-items: flex-start; flex: none; }
+.dk-cd-img img { flex: none; height: auto; aspect-ratio: 63 / 88; }
+.dk-cd-img img.back-face { align-self: flex-end; }
