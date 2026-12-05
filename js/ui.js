@@ -2255,6 +2255,7 @@
   });
 
   document.addEventListener('pointerdown', (e) => {
+    if (pilePop && e.target.closest && !e.target.closest('#pile-pop, #menu') && !(e.target.closest('.card[data-id]') && e.target.closest('.card[data-id]').dataset.id === pilePop.id)) hidePilePop();
     if (U.phone || e.button !== 0 || $('#game').hidden) return;
     hideMenu(e);
     const dieE = e.target.closest('.bf .die');
@@ -2404,6 +2405,7 @@
           const el = $(`.card[data-id="${c.id}"]`) || d.el;
           showMenu(cardMenu(c, 'bf'), e.clientX, e.clientY, { anchor: el });
           if (Object.keys(c.counters || {}).length) openCounterPanel(c.id, el);
+          if (c.pile) showPilePop(c, el);
         }
       } else if (d.ctx === 'bf') act({ type: 'tap', cardId: d.id });
       else if (d.ctx === 'pile') {
@@ -2597,13 +2599,12 @@
 
   document.addEventListener('pointerover', (e) => {
     if (U.phone || e.pointerType !== 'mouse' || drag) return;
-    if (e.target.closest('#pile-pop')) return keepPilePop();
+    if (e.target.closest('#pile-pop')) return;
     const el = e.target.closest('.card[data-id]');
     if (!el || el.closest('.drag-ghost')) return;
     hoveredId = el.dataset.id;
     const c = getCard(el.dataset.id);
     showPreview(c, e.clientX);
-    if (c && c.pile && el.dataset.ctx === 'bf') showPilePop(c, el);
   });
 
   /* ------------------------- token pile panel (pops up beside a pile) */
@@ -2629,7 +2630,6 @@
       box.id = 'pile-pop';
       box.className = 'pile-pop';
       document.body.appendChild(box);
-      box.addEventListener('pointerleave', () => hidePilePopSoon());
       box.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         if (!b || !pilePop) return;
@@ -2666,7 +2666,9 @@
     // left of the card, top lined up (the card menu goes on the right)
     const left = r.left - 8 - w < 4 ? r.right + 8 : r.left - 8 - w;
     box.style.left = `${Math.max(4, left)}px`;
-    box.style.top = `${clamp(r.top, 4, innerHeight - box.offsetHeight - 8)}px`;
+    const cp = $('#cpanel'); // counters panel is also on the left: go under it
+    const top = cp ? cp.getBoundingClientRect().bottom + 8 : r.top;
+    box.style.top = `${clamp(top, 4, innerHeight - box.offsetHeight - 8)}px`;
   }
   function keepPilePop() {
     if (pilePop) clearTimeout(pilePop.timer);
@@ -2689,7 +2691,6 @@
     if (el && !el.contains(e.relatedTarget)) {
       hoveredId = null;
       hidePreview();
-      if (pilePop && el.dataset.id === pilePop.id && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('#pile-pop'))) hidePilePopSoon();
     }
   });
 
@@ -2819,6 +2820,8 @@
       const c = getCard(cardElm.dataset.id);
       if (c) items = cardMenu(c, cardElm.dataset.ctx);
       if (c && c.zone === 'battlefield' && Object.keys(c.counters || {}).length) openCounterPanel(c.id, cardElm);
+      if (c && c.pile && cardElm.dataset.ctx === 'bf') showPilePop(c, cardElm);
+      else hidePilePop();
     } else if (e.target.closest('[data-pile="library"]')) items = libraryMenu();
     else if (e.target.closest('[data-pile="graveyard"]')) items = zoneBulkMenu('graveyard');
     else if (e.target.closest('[data-pile="exile"]')) items = zoneBulkMenu('exile');
@@ -4183,7 +4186,7 @@
         <b>Combat</b><span>Click the Combat phase (or Combat). Drag creatures up from the bottom row onto the player or a planeswalker; defenders drag blockers onto a column. − / + zooms, <i>Modifiers</i> shows +X / ×N on every attacker, <i>View field</i> hides the screen for a moment. In All battlefields, <i>Per player</i> puts combat over each player's square. +X / ×N change a column's damage; everyone presses Done when ready.</span>
         <b>Reactions</b><span>Hover a chat or log line and click ☺︎ on the left.</span>
         <b>Clicking cards</b><span>With hold-to-tap on (Settings): click a card for its menu, hold it a moment to tap. Lands always tap on click; set any card to "click taps" in Edit card info (e.g. Sol Ring). Settings also lets you reorder or hide card-menu options.</span>
-        <b>Token piles</b><span>Hover a pile for its panel: move tokens between Able / Tapped / Can't tap with the ticker.</span>
+        <b>Token piles</b><span>Right-click a pile (or click it to open its menu) for its panel: move tokens between Able / Tapped / Can't tap with the ticker.</span>
         <b>Highlighting</b><span>Middle-click a card to highlight it in your colour (e.g. targets of your spell). Middle-click again to remove. Several players split the glow.</span>
         <b>Token piles</b><span>Right-click a token → Make pile. The bar shows Able / Tapped / Can't tap: click a number to move tokens between them; clicking the card taps one. At the start of your turn the pile asks before untapping. Drag the pile into combat and choose how many attack.</span>
         <b>Random</b><span>Random number between any min and max, rolled on your battlefield.</span>
