@@ -2400,7 +2400,11 @@
       if (d.held) return;
       if (d.ctx === 'bf' && clickOpensMenu(d.card)) {
         const c = getCard(d.id);
-        if (c) showMenu(cardMenu(c, 'bf'), e.clientX, e.clientY);
+        if (c) {
+          const el = $(`.card[data-id="${c.id}"]`) || d.el;
+          showMenu(cardMenu(c, 'bf'), e.clientX, e.clientY, { anchor: el });
+          if (Object.keys(c.counters || {}).length) openCounterPanel(c.id, el);
+        }
       } else if (d.ctx === 'bf') act({ type: 'tap', cardId: d.id });
       else if (d.ctx === 'pile') {
         const pileEl = d.el.closest('[data-pile]');
@@ -2659,9 +2663,10 @@
     if (!el) return;
     const r = el.getBoundingClientRect();
     const w = box.offsetWidth;
-    const left = r.right + 8 + w > innerWidth ? r.left - w - 8 : r.right + 8;
+    // left of the card, top lined up (the card menu goes on the right)
+    const left = r.left - 8 - w < 4 ? r.right + 8 : r.left - 8 - w;
     box.style.left = `${Math.max(4, left)}px`;
-    box.style.top = `${clamp(r.top, 52, innerHeight - box.offsetHeight - 8)}px`;
+    box.style.top = `${clamp(r.top, 4, innerHeight - box.offsetHeight - 8)}px`;
   }
   function keepPilePop() {
     if (pilePop) clearTimeout(pilePop.timer);
@@ -2780,6 +2785,16 @@
       return;
     }
     const r = m.getBoundingClientRect();
+    const a = opts.anchor && opts.anchor.isConnected ? opts.anchor.getBoundingClientRect() : null;
+    if (a) {
+      // snap beside the card: top lined up with the card's top, a small gap to its right (left if there's no room)
+      const GAP = 8;
+      let left = a.right + GAP;
+      if (left + r.width > innerWidth - 4) left = a.left - GAP - r.width;
+      m.style.left = `${clamp(left, 4, innerWidth - r.width - 4)}px`;
+      m.style.top = `${clamp(a.top, 4, innerHeight - r.height - 4)}px`;
+      return;
+    }
     m.style.left = `${clamp(x, 4, innerWidth - r.width - 4)}px`;
     m.style.top = `${clamp(y, 4, innerHeight - r.height - 4)}px`;
   }
@@ -2812,7 +2827,7 @@
     if (!items) return;
     e.preventDefault();
     hidePreview();
-    showMenu(items, e.clientX, e.clientY);
+    showMenu(items, e.clientX, e.clientY, cardElm ? { anchor: cardElm } : {});
   });
 
   function cardMenu(c, ctx) {
@@ -3123,7 +3138,7 @@
         const ce = e.target.closest('.card[data-id]');
         if (ce && S.reveal && S.reveal.pid === S.you) {
           const c = getCard(ce.dataset.id);
-          if (c) return showMenu(cardMenu(c, 'reveal'), e.clientX, e.clientY);
+          if (c) return showMenu(cardMenu(c, 'reveal'), e.clientX, e.clientY, { anchor: ce });
         }
         const b = e.target.closest('[data-rv]');
         if (b) b.parentElement.querySelectorAll('[data-rv]').forEach((x) => x.classList.toggle('on', x === b));
@@ -3279,10 +3294,10 @@
     if (U.phone || !r) {
       box.classList.add('centered');
     } else {
-      let left = r.left - w - 10;
-      if (left < 6) left = Math.min(innerWidth - w - 6, r.right + 10);
+      let left = r.left - w - 8;
+      if (left < 6) left = Math.min(innerWidth - w - 6, r.right + 8);
       box.style.left = `${left}px`;
-      box.style.top = `${clamp(r.top, 54, innerHeight - h - 6)}px`;
+      box.style.top = `${clamp(r.top, 4, innerHeight - h - 6)}px`;
     }
   }
   function closeCounterPanel() {
