@@ -801,3 +801,22 @@ test('copying an opponent\'s deck returns it privately, art included', () => {
   assert.equal(r.private.deckCopy.sleeve.inner, '#ff0000');
   assert.throws(() => E.applyAction(g, b, { type: 'copyDeck', playerId: E.joinGame(g, 'C').player.id }), /hasn't loaded/);
 });
+
+test('zones sit on the battlefield: default layout, moving them, new cards avoid them', () => {
+  const { g, a, b } = setup();
+  const zp = E.zonePos(a);
+  assert.ok(zp.library.x > 3000, 'library right of centre');
+  assert.ok(zp.exile.y < zp.library.y && zp.graveyard.y > zp.library.y, 'exile above, graveyard below');
+  E.applyAction(g, a, { type: 'moveZone', zone: 'graveyard', x: 100, y: 200 });
+  assert.deepEqual(E.zonePos(a).graveyard, { x: 100, y: 200 });
+  assert.deepEqual(E.zonePos(b).graveyard, zp.graveyard, 'only your own zones move');
+  const v = E.viewFor(g, b.id);
+  assert.deepEqual(v.players.find((p) => p.id === a.id).zonePos.graveyard, { x: 100, y: 200 }, 'opponents see where you put it');
+  // a card auto-placed right at the library spot goes somewhere else
+  const id = a.zones.hand[0];
+  E.applyAction(g, a, { type: 'move', cardId: id, to: 'battlefield', hint: { x: zp.library.x + 50, y: zp.library.y + 70 } });
+  const c = g.cards[id];
+  assert.ok(Math.abs(c.x - zp.library.x) >= 85 || Math.abs(c.y - zp.library.y) >= 115);
+  E.applyAction(g, a, { type: 'startGame' });
+  assert.deepEqual(E.zonePos(a).graveyard, zp.graveyard, 'new game resets the layout');
+});

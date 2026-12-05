@@ -615,9 +615,49 @@
   function renderBattlefieldCards(layer, p) {
     const { ids, pos } = paneLayout(p);
     const dice = Object.values(S.dice || {}).filter((d) => d.owner === p.id);
-    reconcile(layer, ids.concat(dice.map((d) => `die:${d.id}`)), (id, el) =>
-      id.startsWith('die:') ? dieEl(S.dice[id.slice(4)], el, p.id) : cardEl(S.cards[id], el, 'bf', pos[id]),
+    const zones = p.zonePos ? E.BF_ZONES.map((z) => `zone:${z}`) : [];
+    reconcile(layer, zones.concat(ids, dice.map((d) => `die:${d.id}`)), (id, el) =>
+      id.startsWith('zone:') ? zoneEl(p, id.slice(5), el) : id.startsWith('die:') ? dieEl(S.dice[id.slice(4)], el, p.id) : cardEl(S.cards[id], el, 'bf', pos[id]),
     );
+  }
+
+  let zoneMove = null; // { el, zone, sx, sy, timer, active, start, cur, z }
+  let zoneClickBlock = false;
+  const ZONE_LABEL = { library: 'Library', graveyard: 'Graveyard', exile: 'Exile' };
+  /** Library / graveyard / exile sitting on a player's battlefield. Hold, then drag, to move your own. */
+  function zoneEl(p, zone, el) {
+    if (!el || !el.classList.contains('bfzone')) {
+      el = document.createElement('div');
+      el.className = 'bfzone';
+    }
+    const isMe = p.id === S.you;
+    const pos = (zoneMove && zoneMove.active && zoneMove.zone === zone && isMe) ? zoneMove.cur : p.zonePos[zone];
+    el.style.left = `${pos.x}px`;
+    el.style.top = `${pos.y}px`;
+    el.classList.toggle('mine', isMe);
+    el.dataset.zone = zone;
+    const count = zone === 'library' ? p.libraryCount : p.zones[zone].length;
+    let inner = '';
+    if (zone === 'library') {
+      const top = p.revealTop && p.topCard && S.cards[p.topCard];
+      if (count) inner = top ? cardHTML(top, isMe ? 'libtop' : 'ozone') : backHTML(p.id);
+    } else {
+      const arr = p.zones[zone];
+      const top = arr.length ? S.cards[arr[arr.length - 1]] : null;
+      if (top) inner = cardHTML(top, isMe ? 'pile' : 'ozone');
+    }
+    // other players' top cards are just pictures: clicking opens the zone
+    if (!isMe) inner = inner.replace(/ data-id="/g, ' data-zid="');
+    const attrs = isMe
+      ? `data-drop="zone" data-zone-target="${zone}" data-pile="${zone}"`
+      : `data-act="zone" data-pid="${esc(p.id)}" data-zone="${zone}"`;
+    const html = `<div class="slot ${count ? '' : 'empty'}" ${attrs} ${zone === 'library' ? `data-lib="${esc(p.id)}"` : ''}>${inner || `<span class="zempty">${ZONE_LABEL[zone]}</span>`}</div>
+      <div class="zlbl">${ZONE_LABEL[zone]} <b>${count}</b></div>`;
+    if (el._html !== html) {
+      el.innerHTML = html;
+      el._html = html;
+    }
+    return el;
   }
 
   function counterLabel(name, n) {
@@ -641,6 +681,14 @@
       <button class="btn" data-act="life" data-pid="${p.id}" data-d="-1">−</button>
       <span class="val" data-act="setlife" data-pid="${p.id}">${p.life}</span>
       <button class="btn" data-act="life" data-pid="${p.id}" data-d="1">+</button></div>`);
+    const cmdCards = p.zones.command.map((id) => S.cards[id]).filter(Boolean);
+    if (S.format === 'commander' || cmdCards.length) {
+      // the command zone: a little tab under the life total. Drag your commander out to cast it.
+      const cards = cmdCards.map((c) => (isMe ? cardHTML(c, 'cmd') : cardHTML(c, 'ozone').replace(' data-id="', ' data-zid="'))).join('');
+      const attrs = isMe ? 'data-drop="zone" data-zone-target="command" data-pile="command"' : `data-act="zone" data-pid="${esc(p.id)}" data-zone="command"`;
+      rows.push(`<div class="cmdtab ${isMe ? 'mine' : ''} ${compact ? 'compact' : ''}" title="Command zone${isMe ? ': drag your commander onto the battlefield or the stack' : ''}">
+        <div class="cmd-slot ${cards ? '' : 'empty'}" ${attrs}>${cards || '<span class="zempty">Command zone</span>'}</div></div>`);
+    }
     if (!compact && p.deckName) rows.push(`<div class="deckname" title="${esc(p.deckName)}">${esc(p.deckName)}</div>`);
     for (const [k, v] of Object.entries(p.counters || {}))
       rows.push(`<div class="kv"><span class="k">${esc(k)}</span><span class="v">${v}</span>
@@ -674,7 +722,7 @@
         'exile',
         'Exile',
         z.exile.length,
-      )}${S.format === 'commander' || z.command.length ? zb('command', 'Cmd', z.command.length) : ''}</div>`);
+      )}</div>`);
       const flags = [];
       if (p.handRevealed) flags.push('hand revealed');
       if (p.revealTop) flags.push('top of library revealed');
@@ -727,7 +775,13 @@
     const ov = n > 1 ? clamp((avail - 110) / (n - 1) - 110, -92, -4) : 0;
     hand.style.setProperty('--ov', `${Math.round(ov)}px`);
 
-    if (!mine) return ($('#piles').innerHTML = '');
+    if (!mine || mine.zonePos) {
+      // library / graveyard / exile now live on the battlefield, the command zone under your life
+      $('#piles').innerHTML = '';
+      $('#piles').hidden = true;
+      return;
+    }
+    $('#piles').hidden = false;
     const z = mine.zones;
     const top = (arr) => (arr.length ? S.cards[arr[arr.length - 1]] : null);
     const pile = (zone, label, count, inner, extra = '') =>
@@ -1134,6 +1188,10 @@
     if (!p) return null;
     const items = p.zones.battlefield.map((id) => S.cards[id]).filter(Boolean).map((c) => ({ x: c.x, y: c.y, w: 100, h: 140 }));
     for (const d of Object.values(S.dice || {})) if (d.owner === pid) items.push({ x: d.x, y: d.y, w: 70, h: 70 });
+    if (p.zonePos) {
+      if (!items.length) items.push({ x: S.table.w / 2 - 50, y: S.table.h / 2 - 70, w: 100, h: 140 }); // keep the middle in view
+      for (const z of E.BF_ZONES) items.push({ x: p.zonePos[z].x, y: p.zonePos[z].y, w: 100, h: 160 });
+    }
     if (!items.length) return null;
     const x0 = Math.min(...items.map((i) => i.x));
     const y0 = Math.min(...items.map((i) => i.y));
@@ -1661,7 +1719,7 @@
       <span class="cb-zoom"><button class="btn small" data-cb="zout" title="Smaller">−</button><button class="btn small" data-cb="zin" title="Bigger">+</button></span>
       ${iAttack2 ? `<button class="btn small ${combatMods ? 'on' : ''}" data-cb="mods" title="Show +X / ×N buttons on every attacker">Modifiers</button>` : ''}
       ${split ? `<button class="btn small" data-cb="split">${combatSplit ? 'Full screen' : 'Per player'}</button>` : ''}
-      ${U.phone || (split && combatSplit) ? '' : '<button class="btn small" data-cb="hide">View field</button>'}
+      ${U.phone ? '' : '<button class="btn small" data-cb="hide">View battlefield</button>'}
       ${iAttack && !U.phone ? '<button class="btn small ghost" data-cb="cancel">Cancel combat</button>' : ''}
       ${inIt ? `<button class="btn ${cb.done[S.you] ? '' : 'primary'} cb-donebtn" data-cb="done">${cb.done[S.you] ? 'Not done yet' : 'Done ✓'}</button>` : ''}`;
   }
@@ -1704,9 +1762,9 @@
       document.body.appendChild(back);
     }
     const split = combatSplit && boardView === 'grid';
-    renderCombatCells(split);
+    renderCombatCells(split && !combatHidden);
     box.hidden = combatHidden || split;
-    back.hidden = !combatHidden || split;
+    back.hidden = !combatHidden;
     if (combatHidden) return;
     if (split) {
       // just the bar, at the bottom
@@ -2254,12 +2312,68 @@
     if (e.button === 1 && e.target.closest('.card[data-id]')) e.preventDefault();
   });
 
+  function zoneHoldStart(e, zEl) {
+    const zone = zEl.dataset.zone;
+    const mine = me();
+    if (!mine || !mine.zonePos) return;
+    const zm = { el: zEl, zone, sx: e.clientX, sy: e.clientY, active: false, start: { ...mine.zonePos[zone] } };
+    zm.cur = { ...zm.start };
+    zm.timer = setTimeout(() => {
+      if (zoneMove !== zm || (drag && drag.started)) return;
+      drag = null; // holding moves the zone, not the top card
+      zm.active = true;
+      const bfEl = zEl.closest('.bf');
+      zm.z = (views[bfEl ? bfEl.dataset.pid : S.you] || { z: 1 }).z;
+      zEl.classList.add('zone-moving');
+      hidePreview();
+      document.body.style.userSelect = 'none';
+    }, Math.max(300, holdMs()));
+    zoneMove = zm;
+  }
+  /** returns true when the zone move used this event */
+  function zoneHoldMove(e) {
+    const zm = zoneMove;
+    if (!zm) return false;
+    if (!zm.active) {
+      if (Math.hypot(e.clientX - zm.sx, e.clientY - zm.sy) >= 6) {
+        clearTimeout(zm.timer); // a quick drag: move the top card instead
+        zoneMove = null;
+      }
+      return false;
+    }
+    zm.cur = {
+      x: clamp(Math.round(zm.start.x + (e.clientX - zm.sx) / zm.z), 0, S.table.w - 100),
+      y: clamp(Math.round(zm.start.y + (e.clientY - zm.sy) / zm.z), 0, S.table.h - 140),
+    };
+    zm.el.style.left = `${zm.cur.x}px`;
+    zm.el.style.top = `${zm.cur.y}px`;
+    return true;
+  }
+  function zoneHoldEnd() {
+    const zm = zoneMove;
+    if (!zm) return false;
+    clearTimeout(zm.timer);
+    zoneMove = null;
+    if (!zm.active) return false;
+    zm.el.classList.remove('zone-moving');
+    document.body.style.userSelect = '';
+    zoneClickBlock = true;
+    setTimeout(() => (zoneClickBlock = false), 0);
+    if (zm.cur.x !== zm.start.x || zm.cur.y !== zm.start.y) act({ type: 'moveZone', zone: zm.zone, x: zm.cur.x, y: zm.cur.y });
+    return true;
+  }
+
   document.addEventListener('pointerdown', (e) => {
     if (pilePop && e.target.closest && !e.target.closest('#pile-pop, #menu') && !(e.target.closest('.card[data-id]') && e.target.closest('.card[data-id]').dataset.id === pilePop.id)) hidePilePop();
     if (U.phone || e.button !== 0 || $('#game').hidden) return;
     hideMenu(e);
     const dieE = e.target.closest('.bf .die');
     if (dieE) return onDieDown(e, dieE);
+    const zEl = e.target.closest('.bfzone');
+    if (zEl && !mode) {
+      if (zEl.classList.contains('mine')) zoneHoldStart(e, zEl);
+      if (!e.target.closest('.card[data-id]')) return; // no panning from a zone
+    }
     const el = e.target.closest('.card[data-id]');
     if (e.target.closest('[data-pp], [data-pseg]')) return;
     if (el && !el.closest('.token-results') && !el.closest('.modal')) {
@@ -2309,6 +2423,7 @@
   let lastHoverTarget = null;
   document.addEventListener('pointermove', (e) => {
     if (U.phone) return;
+    if (zoneHoldMove(e)) return;
     if (pan) {
       if (pan.viewer) {
         const v = $('#viewer');
@@ -2385,6 +2500,7 @@
 
   document.addEventListener('pointerup', (e) => {
     if (U.phone) return;
+    if (zoneHoldEnd()) return;
     if (pan) {
       if (pan.bf) pan.bf.classList.remove('panning');
       pan = null;
@@ -2412,6 +2528,10 @@
         const pileEl = d.el.closest('[data-pile]');
         if (pileEl) openViewer(S.you, pileEl.dataset.pile);
       } else if (d.ctx === 'libtop') libraryClick(e.clientX, e.clientY);
+      else if (d.ctx === 'cmd') {
+        const c = getCard(d.id);
+        if (c) showMenu(cardMenu(c, 'pile'), e.clientX, e.clientY, { anchor: d.el });
+      }
       return;
     }
     d.el.classList.remove('dragging-src');
@@ -4186,6 +4306,7 @@
         <b>Combat</b><span>Click the Combat phase (or Combat). Drag creatures up from the bottom row onto the player or a planeswalker; defenders drag blockers onto a column. − / + zooms, <i>Modifiers</i> shows +X / ×N on every attacker, <i>View field</i> hides the screen for a moment. In All battlefields, <i>Per player</i> puts combat over each player's square. +X / ×N change a column's damage; everyone presses Done when ready.</span>
         <b>Reactions</b><span>Hover a chat or log line and click ☺︎ on the left.</span>
         <b>Clicking cards</b><span>With hold-to-tap on (Settings): click a card for its menu, hold it a moment to tap. Lands always tap on click; set any card to "click taps" in Edit card info (e.g. Sol Ring). Settings also lets you reorder or hide card-menu options.</span>
+        <b>Zones</b><span>Your library, graveyard and exile sit on your battlefield. Click to use them, drag cards onto them, or hold one for a moment and drag to move it. Everyone sees where you put them. Your commander is in the tab under your life: drag it out to cast it.</span>
         <b>Token piles</b><span>Right-click a pile (or click it to open its menu) for its panel: move tokens between Able / Tapped / Can't tap with the ticker.</span>
         <b>Highlighting</b><span>Middle-click a card to highlight it in your colour (e.g. targets of your spell). Middle-click again to remove. Several players split the glow.</span>
         <b>Token piles</b><span>Right-click a token → Make pile. The bar shows Able / Tapped / Can't tap: click a number to move tokens between them; clicking the card taps one. At the start of your turn the pile asks before untapping. Drag the pile into combat and choose how many attack.</span>
@@ -4376,6 +4497,7 @@
   document.addEventListener('click', async (e) => {
     const t = e.target.closest('[data-act]');
     if (!t || !S) return;
+    if (U.phone && t.closest('.bfzone')) return; // tapped zones are handled by the phone gestures
     const pid = t.dataset.pid;
     switch (t.dataset.act) {
       case 'life':
@@ -4436,6 +4558,19 @@
       default:
         break;
     }
+  });
+
+  // battlefield zones: click your library to draw, the others open; hold, then drag, to move one
+  document.addEventListener('click', (e) => {
+    if (zoneClickBlock) {
+      zoneClickBlock = false;
+      if (e.target.closest('.bfzone, .cmdtab')) return e.stopPropagation();
+    }
+    if (U.phone || e.target.closest('.card')) return; // the phone handles its own taps
+    const slot = e.target.closest('.bfzone.mine [data-pile], .cmdtab.mine [data-pile]');
+    if (!slot) return;
+    if (slot.dataset.pile === 'library') libraryClick(e.clientX, e.clientY);
+    else openViewer(S.you, slot.dataset.pile);
   });
 
   // pile clicks (library draws, others open viewer) on the empty slot
@@ -4582,7 +4717,7 @@
     openViewer, closeViewer, renderLog, startProliferate, startAttach, cancelMode, finishMode, modeClick,
     dieEl, animateDie, trackFlick, randomFlick, D20_SVG,
     leaveGame, copyInvite, startGameClick, playFromHand, resolveStack, isLandCard, handIndexAt, isEquipLike,
-    paneLayout, fitTray, fitView, viewCenter, cardsBox, openCounterPanel, closeCounterPanel, libraryClick, revealDialog,
+    E, zoneEl, paneLayout, fitTray, fitView, viewCenter, cardsBox, openCounterPanel, closeCounterPanel, libraryClick, revealDialog,
     ICONS, setSavedClickTap, backHTML, effectsDialog, savedDecks, saveDecks, rememberDeck, downloadJSON, FX_KEY, enableGifDrop, rngDialog, inkFor, isCreatureNow, pileMoveDialog, copiesDialog, combatCardW, stackDrop, stackInfo, makeWiggle, isStackable, lifeDialog, turnLabel, turnElapsed, dieColor, editCardDialog, taxDialog, winBanner,
     combatInfo, combatColumnHTML, combatTargetsHTML, combatBarHTML, combatDrop, combatDefenders, cardHTML, DEFAULT_Z, combatClick, setCombatDef, currentCombatDef, switchCombatDef,
   };

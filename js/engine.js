@@ -667,10 +667,29 @@ function addCounter(card, name, delta) {
   return v;
 }
 
+/* ------------------------------------------- zones on the battlefield */
+
+const BF_ZONES = ['library', 'graveyard', 'exile'];
+/** Starting layout: library a little right of the middle, exile above it, graveyard below. */
+function defaultZonePos() {
+  const x = Math.round(TABLE_W / 2 + 260);
+  const y = Math.round(TABLE_H / 2 - CARD_H / 2);
+  return { library: { x, y }, exile: { x, y: y - CARD_H - 40 }, graveyard: { x, y: y + CARD_H + 40 } };
+}
+function zonePos(p) {
+  const d = defaultZonePos();
+  const z = p.zonePos || {};
+  const out = {};
+  for (const k of BF_ZONES) out[k] = z[k] && Number.isFinite(z[k].x) && Number.isFinite(z[k].y) ? { x: z[k].x, y: z[k].y } : d[k];
+  return out;
+}
+
 /** Put a card at (or near) the hint point, avoiding other cards. Hint = centre of the placer's screen. */
 function autoPlace(game, pid, card, hint) {
   const p = getPlayer(game, pid);
   const others = p.zones.battlefield.map((id) => game.cards[id]).filter((c) => c && c.id !== card.id);
+  const zp = zonePos(p);
+  const blockers = others.concat(BF_ZONES.map((k) => zp[k])); // don't drop new cards on your library / graveyard / exile
   let cx;
   let cy;
   if (hint && Number.isFinite(Number(hint.x)) && Number.isFinite(Number(hint.y))) {
@@ -683,7 +702,7 @@ function autoPlace(game, pid, card, hint) {
     cx = TABLE_W / 2 - CARD_W / 2;
     cy = TABLE_H / 2 - CARD_H / 2;
   }
-  const free = (x, y) => !others.some((o) => Math.abs(o.x - x) < 85 && Math.abs(o.y - y) < 115);
+  const free = (x, y) => !blockers.some((o) => Math.abs(o.x - x) < 85 && Math.abs(o.y - y) < 115);
   const clampX = (x) => Math.max(0, Math.min(TABLE_W - CARD_W, x));
   const clampY = (y) => Math.max(0, Math.min(TABLE_H - CARD_H, y));
   for (let r = 0; r < 25; r++) {
@@ -1141,6 +1160,7 @@ function resetPlayerState(game, p) {
   p.cmdDamage = {};
   p.revealTop = false;
   p.handRevealed = false;
+  p.zonePos = defaultZonePos(); // a new game puts the zones back in their starting spots
 }
 
 /* ---------------------------------------------------------------- actions */
@@ -1720,6 +1740,14 @@ function applyActionInner(game, actor, a, opts = {}) {
       const tx = times > 1 ? ` ${times} times` : '';
       addLog(game, names.length ? `${actor.name} proliferated${tx}: ${names.join(', ')}.` : `${actor.name} proliferated${tx} (nothing had counters).`);
       break;
+    }
+
+    case 'moveZone': {
+      if (!BF_ZONES.includes(a.zone)) fail('Unknown zone.');
+      const pos = zonePos(actor);
+      pos[a.zone] = { x: num(a.x, 0, TABLE_W - CARD_W, pos[a.zone].x), y: num(a.y, 0, TABLE_H - CARD_H, pos[a.zone].y) };
+      actor.zonePos = pos;
+      return { quiet: true };
     }
 
     case 'reorderHand': {
@@ -2698,6 +2726,7 @@ function viewFor(game, viewerId, connectedIds = new Set()) {
       out: !!p.out,
       autoStack: !!p.autoStack,
       sleeve: p.sleeve || null,
+      zonePos: zonePos(p),
       stacks: Object.values(p.stacks || {}).map((arr) => arr.slice()),
       shuffleSeq: p.shuffleSeq || 0,
       handCount: p.zones.hand.length,
@@ -2861,6 +2890,8 @@ const api = {
   UNDO_BARRIERS,
   REACTIONS,
   STACK_STEP,
+  BF_ZONES,
+  zonePos,
   UPLOAD_REF,
   DRIVE_IMG,
   sharesCreatureType,

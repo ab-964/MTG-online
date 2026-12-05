@@ -286,8 +286,9 @@
     bf.querySelector('.plife').classList.toggle('selected', !!sel);
     const { ids, pos } = U.paneLayout(p);
     const dice = Object.values(U.S.dice || {}).filter((d) => d.owner === p.id);
-    U.reconcile(bf.querySelector('.layer'), ids.concat(dice.map((d) => `die:${d.id}`)), (id, el) =>
-      id.startsWith('die:') ? U.dieEl(U.S.dice[id.slice(4)], el, p.id) : U.cardEl(U.S.cards[id], el, 'bf', pos[id]),
+    const zones = p.zonePos ? U.E.BF_ZONES.map((z) => `zone:${z}`) : [];
+    U.reconcile(bf.querySelector('.layer'), zones.concat(ids, dice.map((d) => `die:${d.id}`)), (id, el) =>
+      id.startsWith('zone:') ? U.zoneEl(p, id.slice(5), el) : id.startsWith('die:') ? U.dieEl(U.S.dice[id.slice(4)], el, p.id) : U.cardEl(U.S.cards[id], el, 'bf', pos[id]),
     );
     if (U.views[p.id] && U.views[p.id].auto && bf.offsetParent) fitPhone(p.id);
   }
@@ -359,6 +360,26 @@
         pointers.delete(e.pointerId);
         return onDie(e, dieEl);
       }
+      const zEl = e.target.closest('.bfzone');
+      if (zEl) {
+        // tap a zone to use it; hold it, then drag, to move your own
+        const v0 = U.views[pid];
+        g = { kind: 'zmaybe', zEl, sx: e.clientX, sy: e.clientY, ox: v0.x, oy: v0.y };
+        if (zEl.classList.contains('mine')) {
+          const zg = g;
+          g.timer = setTimeout(() => {
+            if (g !== zg || zg.kind !== 'zmaybe') return;
+            const mine = U.me();
+            zg.kind = 'zheld';
+            zg.zone = zEl.dataset.zone;
+            zg.start = { ...mine.zonePos[zg.zone] };
+            zg.cur = { ...zg.start };
+            zEl.classList.add('zone-moving');
+            if (navigator.vibrate) try { navigator.vibrate(15); } catch { /* ignore */ }
+          }, HOLD_MS);
+        }
+        return;
+      }
       const cardEl = e.target.closest('.card[data-id]');
       const v = U.views[pid];
       g = { kind: 'maybe', sx: e.clientX, sy: e.clientY, ox: v.x, oy: v.y, cardEl, card: cardEl ? U.getCard(cardEl.dataset.id) : null };
@@ -384,6 +405,17 @@
       }
       const dx = e.clientX - g.sx;
       const dy = e.clientY - g.sy;
+      if (g.kind === 'zheld') {
+        const z = U.views[pid].z;
+        g.cur = { x: clamp(Math.round(g.start.x + dx / z), 0, U.S.table.w - 100), y: clamp(Math.round(g.start.y + dy / z), 0, U.S.table.h - 140) };
+        g.zEl.style.left = `${g.cur.x}px`;
+        g.zEl.style.top = `${g.cur.y}px`;
+        return;
+      }
+      if (g.kind === 'zmaybe' && Math.hypot(dx, dy) > 9) {
+        clearTimeout(g.timer);
+        g.kind = 'pan';
+      }
       if (g.kind === 'maybe' && Math.hypot(dx, dy) > 9) {
         clearTimeout(g.timer);
         g.kind = 'pan';
@@ -413,7 +445,22 @@
       if (g.cardEl) g.cardEl.classList.remove('held');
       const cur = g;
       g = null;
+      if (cur.zEl) cur.zEl.classList.remove('zone-moving');
       if (e.type === 'pointercancel') return cur.ghostEl && restoreCard(cur);
+      if (cur.kind === 'zheld') {
+        if (cur.cur.x !== cur.start.x || cur.cur.y !== cur.start.y) U.act({ type: 'moveZone', zone: cur.zone, x: cur.cur.x, y: cur.cur.y });
+        return;
+      }
+      if (cur.kind === 'zmaybe') {
+        const zone = cur.zEl.dataset.zone;
+        if (cur.zEl.classList.contains('mine')) {
+          if (zone === 'library') return U.libraryClick(e.clientX, e.clientY);
+          return U.openViewer(U.S.you, zone);
+        }
+        const owner = cur.zEl.closest('.pbf').dataset.pid;
+        if (zone === 'library') return U.toast('That is their library.');
+        return U.openViewer(owner, zone);
+      }
       if (cur.kind === 'maybe' && cur.card) {
         // a tap
         if (U.mode) return U.modeClick(cur.cardEl);
@@ -472,6 +519,8 @@
     if (under && under.closest('#p-hand')) return U.act({ type: 'move', cardId: c.id, to: 'hand' });
     const bfEl = under && under.closest('.pbf');
     if (!bfEl) return;
+    const zSlot = under.closest('.bfzone.mine [data-zone-target]');
+    if (zSlot) return U.act({ type: 'move', cardId: c.id, to: zSlot.dataset.zoneTarget, pos: 'top' });
     const target = under.closest('.card[data-id]');
     const tpid = bfEl.dataset.pid;
     const table = bfEl.querySelector('.bf-table').getBoundingClientRect();
@@ -609,9 +658,15 @@
     const box = $('#p-piles');
     const gy = me.zones.graveyard.length ? S.cards[me.zones.graveyard[me.zones.graveyard.length - 1]] : null;
     const libTop = me.revealTop && me.topCard && S.cards[me.topCard];
-    const sig = `${me.libraryCount}|${gy ? gy.id : ''}|${libTop ? libTop.id : ''}|${me.zones.exile.length}|${me.zones.command.length}`;
+    const onBf = !!me.zonePos;
+    const sig = `${onBf}|${me.libraryCount}|${gy ? gy.id : ''}|${libTop ? libTop.id : ''}|${me.zones.exile.length}|${me.zones.command.length}`;
     if (box.dataset.sig === sig) return;
     box.dataset.sig = sig;
+    if (onBf) {
+      // library / graveyard / exile are on the battlefield now; this opens the command zone and the rest
+      box.innerHTML = `<button class="pother" data-pile="other">${me.zones.command.length ? 'Commander' : 'Other zones'}</button>`;
+      return;
+    }
     box.innerHTML = `<button class="ppile" data-pile="library" data-lib="${me.id}">${libTop && libTop.img ? `<img src="${esc(libTop.img)}" alt="">` : U.backHTML(me.id)}<span class="pp-n">${me.libraryCount}</span></button>
       <button class="ppile" data-pile="graveyard">${gy ? (gy.img ? `<img src="${esc(gy.img)}" alt="">` : `<span class="pp-t">${esc(gy.name)}</span>`) : '<span class="pp-t">Graveyard</span>'}<span class="pp-n">${me.zones.graveyard.length}</span></button>
       <button class="pother" data-pile="other">Other zones</button>`;

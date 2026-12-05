@@ -118,7 +118,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); 
 .card.dragging-src { opacity: .3; }
 .card .fallback { position: absolute; inset: 0; padding: 8px 6px; border-radius: var(--card-r); background: linear-gradient(160deg, #3a3f4a, #23262d); border: 2px solid #555; font-size: 11px; font-weight: 600; display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
 .card .fallback .tl { font-weight: 400; color: #bbb; font-size: 10px; }
-.card .back, .pile .back { position: absolute; inset: 0; border-radius: var(--card-r); background: repeating-linear-gradient(45deg, #3b2a1a 0 6px, #33241a 6px 12px); border: 4px solid #1b1410; box-shadow: inset 0 0 0 2px #6e5520; display: flex; align-items: center; justify-content: center; color: #6e5520; font-size: 28px; }
+.card .back, .pile .back, .bfzone .back { position: absolute; inset: 0; border-radius: var(--card-r); background: repeating-linear-gradient(45deg, #3b2a1a 0 6px, #33241a 6px 12px); border: 4px solid #1b1410; box-shadow: inset 0 0 0 2px #6e5520; display: flex; align-items: center; justify-content: center; color: #6e5520; font-size: 28px; }
 .badge { background: rgba(10,12,16,.88); border: 1px solid #556; color: #fff; border-radius: 4px; padding: 0 4px; font-size: 11px; font-weight: 700; line-height: 16px; }
 .badge.plus { border-color: var(--good); color: #b9f0c8; }
 .badge.minus { border-color: var(--bad); color: #f7c0c0; }
@@ -927,11 +927,11 @@ img[src*="drive.google.com/thumbnail"], img[src*="googleusercontent.com/d/"] {
 .dk-cd-img img.back-face { align-self: flex-end; }
 /* sleeves: squarer corners, like real sleeves */
 .card .sleeve-ring { border-radius: 3px; }
-.card .back.sleeved, .pile .back.sleeved { border-radius: 3px; }
+.card .back.sleeved, .pile .back.sleeved, .bfzone .back.sleeved { border-radius: 3px; }
 .sl-ring { border-radius: 5px; }
 .sl-back { border-radius: 4px; }
 /* a sleeved card back is just the sleeve: no old card-back trim (border / gold inner line) */
-.card .back.sleeved, .pile .back.sleeved { border: 0 !important; box-shadow: none !important; }
+.card .back.sleeved, .pile .back.sleeved, .bfzone .back.sleeved { border: 0 !important; box-shadow: none !important; }
 .sl-prevs { display: flex; gap: 14px; }
 .sl-prevs .sl-prev { width: 120px; height: 167px; margin: 6px; }
 .sl-face { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 6px; background: #333; box-shadow: 0 4px 12px rgba(0,0,0,.5); }
@@ -950,3 +950,28 @@ img[src*="drive.google.com/thumbnail"], img[src*="googleusercontent.com/d/"] {
 
 .dk-deck.dk-new .dk-noimg { font-size: 42px; color: var(--muted, #8a93a6); border: 2px dashed rgba(255,255,255,.2); background: transparent; }
 .dk-deck.dk-new:hover .dk-noimg { color: #fff; border-color: rgba(255,255,255,.45); }
+
+/* library / graveyard / exile on the battlefield */
+.bfzone { position: absolute; width: 100px; display: flex; flex-direction: column; align-items: center; gap: 4px; z-index: 0; }
+.bfzone .slot { position: relative; width: 100px; height: 140px; border-radius: var(--card-r); border: 2px dashed rgba(255,255,255,.18); background: rgba(0,0,0,.18); cursor: pointer; }
+.bfzone .slot:not(.empty) { border-color: transparent; background: transparent; }
+.bfzone .slot .card { position: absolute; left: 0; top: 0; }
+.bfzone .zempty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.35); font-size: 13px; pointer-events: none; }
+.bfzone .zlbl { font-size: 13px; color: rgba(255,255,255,.7); background: rgba(0,0,0,.45); padding: 1px 8px; border-radius: 9px; white-space: nowrap; pointer-events: none; }
+.bfzone .zlbl b { color: #fff; }
+.bfzone.mine .slot:hover { box-shadow: 0 0 0 2px rgba(143,179,224,.5); }
+.bfzone .slot.drop-hover { border-color: var(--accent-2) !important; background: rgba(34,52,77,.6) !important; }
+.bfzone.zone-moving { z-index: 50; animation: zone-wiggle .25s ease-in-out infinite alternate; cursor: grabbing; }
+.bfzone.zone-moving .slot { box-shadow: 0 0 0 3px #8fb3e0, 0 10px 24px rgba(0,0,0,.6); }
+@keyframes zone-wiggle { from { transform: rotate(-1.5deg); } to { transform: rotate(1.5deg); } }
+/* command zone tab under the life total */
+.cmdtab { display: flex; justify-content: center; }
+.cmdtab .cmd-slot { display: flex; gap: 6px; justify-content: center; min-height: 98px; min-width: 70px; padding: 4px; border-radius: 8px; border: 1px dashed rgba(255,255,255,.15); background: rgba(0,0,0,.18); position: relative; }
+.cmdtab .cmd-slot:not(.empty) { border-color: transparent; }
+.cmdtab .cmd-slot .card { position: relative; width: 70px; height: 98px; flex: none; }
+.cmdtab .cmd-slot .card .tag.tax { font-size: 10px; }
+.cmdtab.compact .cmd-slot { min-height: 70px; min-width: 50px; padding: 2px; }
+.cmdtab.compact .cmd-slot .card { width: 50px; height: 70px; }
+.cmdtab .zempty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.35); font-size: 11px; text-align: center; pointer-events: none; }
+.cmdtab .cmd-slot[data-act] { cursor: pointer; }
+.cmdtab .cmd-slot.drop-hover { border-color: var(--accent-2) !important; }
