@@ -947,3 +947,6 @@ img[src*="drive.google.com/thumbnail"], img[src*="googleusercontent.com/d/"] {
 /* My battlefield only */
 .table.own-mode #opponents { display: none; }
 .table.own-mode #me-area { flex: 1 1 auto; }
+
+.dk-deck.dk-new .dk-noimg { font-size: 42px; color: var(--muted, #8a93a6); border: 2px dashed rgba(255,255,255,.2); background: transparent; }
+.dk-deck.dk-new:hover .dk-noimg { color: #fff; border-color: rgba(255,255,255,.45); }

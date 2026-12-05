@@ -167,7 +167,8 @@
 
   async function decksHTML() {
     const list = decks();
-    if (!list.length) return '<p class="muted">No saved decks yet. Load a deck in a game (Load deck → paste from Archidekt) and it appears here.</p>';
+    const add = `<button class="dk-deck dk-new" data-dk="new" title="Import a deck list from Archidekt, Moxfield or MTG Arena"><div class="dk-noimg">＋</div><span class="nm">New deck</span><span class="muted small">Paste a list</span></button>`;
+    if (!list.length) return `<p class="muted">No saved decks yet. Press <b>New deck</b> and paste a list from Archidekt.</p><div class="dk-grid decks-grid">${add}</div>`;
     const tiles = await Promise.all(
       list.map(async (d, i) => {
         const c = cover(d);
@@ -177,7 +178,7 @@
           <span class="nm"><span class="deck-sw" style="background:${esc(U.deckColor(d))}"></span>${esc(d.name)}</span><span class="muted small">${n} cards</span></button>`;
       }),
     );
-    return `<div class="dk-grid decks-grid">${tiles.join('')}</div>`;
+    return `<div class="dk-grid decks-grid">${add}${tiles.join('')}</div>`;
   }
 
   async function deckHTML() {
@@ -299,6 +300,8 @@
     switch (b.dataset.dk) {
       case 'close':
         return close();
+      case 'new':
+        return newDeckDialog();
       case 'back':
         state.view = 'decks';
         state.deck = null;
@@ -709,6 +712,64 @@
   }
 
   /* ---------------------------------------------- replace decklist */
+
+  /** Import a brand-new deck straight into your saved decks. */
+  async function newDeckDialog() {
+    const MAX = 20;
+    if (decks().length >= MAX && !(await confirmBox('Deck limit', `You can keep ${MAX} decks. Importing another drops the one at the end of your list ("${esc(decks()[MAX - 1].name)}"). Export a backup first if you want to keep it.`, 'Import anyway', true))) return;
+    await dialog({
+      title: 'New deck',
+      wide: true,
+      body: `<p class="muted small" style="margin:0">On Archidekt open your deck → <b>Export</b> → choose the text format with set codes
+          (lines like <code>1x Sol Ring (c21) 263</code>) → copy, and paste it below. Moxfield, MTG Arena or plain <code>1 Sol Ring</code> lines work too.
+          Put commanders under a <code>Commander</code> heading, or keep Archidekt's <code>[Commander]</code> tag.</p>
+        <label class="form">Deck name <input id="nd-name" placeholder="My deck" maxlength="80"></label>
+        <textarea id="nd-text" class="dk-list" placeholder="Commander\n1x Atraxa, Praetors' Voice (2x2) 190\n\nDeck\n1x Sol Ring (c21) 263\n..."></textarea>
+        <div id="nd-msg" class="muted small"></div>`,
+      buttons: [{ label: 'Cancel', value: null }],
+      onMount(root, closeDlg) {
+        const go = document.createElement('button');
+        go.className = 'btn primary';
+        go.textContent = 'Import';
+        root.querySelector('.mf').appendChild(go);
+        const msg = root.querySelector('#nd-msg');
+        setTimeout(() => root.querySelector('#nd-name').focus(), 50);
+        go.addEventListener('click', async () => {
+          const text = root.querySelector('#nd-text').value.trim();
+          if (!text) return (msg.textContent = 'Paste a deck list first.');
+          go.disabled = true;
+          msg.textContent = 'Importing…';
+          try {
+            const res = await I.importDeck(text, (t) => (msg.textContent = t));
+            if (!res.cards.length) throw new Error("Couldn't find any cards in that list.");
+            let name = root.querySelector('#nd-name').value.trim() || (res.name && res.name !== 'Pasted deck' ? res.name : 'New deck');
+            const taken = new Set(decks().map((d) => d.name));
+            if (taken.has(name)) {
+              let n = 2;
+              while (taken.has(`${name} (${n})`)) n++;
+              name = `${name} (${n})`;
+            }
+            const lib = window.MTGNet.Store.get(U.FX_KEY) || {};
+            const cards = res.cards.map((c) => ((c.effects && c.effects.length) || !lib[c.name] ? c : { ...c, effects: lib[c.name] }));
+            await applyCollection(cards, decks());
+            const deck = { name, cards, savedAt: Date.now() };
+            const list = decks();
+            list.unshift(deck);
+            if (!U.saveDecks(list)) throw new Error("Couldn't save: this browser's quick storage is full. Delete old games in the lobby.");
+            closeDlg(null);
+            toast(`Imported "${name}" (${res.total} cards).${res.missing.length ? ` Not found on Scryfall: ${res.missing.join(', ')}` : ''}`);
+            state.deck = deck;
+            state.view = 'deck';
+            draw();
+          } catch (err) {
+            go.disabled = false;
+            msg.textContent = '';
+            toast(err.message, 'error');
+          }
+        });
+      },
+    });
+  }
 
   async function replaceList() {
     const d = state.deck;
