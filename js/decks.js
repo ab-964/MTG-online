@@ -526,7 +526,8 @@
         root.addEventListener('click', (e) => {
           const b = e.target.closest('[data-pick]');
           if (!b) return;
-          const a = arts.find((x) => x.id === b.dataset.pick);
+          const a = all.find((x) => x.id === b.dataset.pick);
+          if (!a) return;
           closeDlg(a.kind === 'drive' ? { kind: 'drive', driveId: a.driveId } : { kind: 'local', id: a.id });
         });
         root.querySelector('#ap-file').addEventListener('change', async (e) => {
