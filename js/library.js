@@ -59,8 +59,11 @@
       if (same) return same;
     }
     await tx('arts', 'readwrite', (s) => s.put(a));
+    if (root.MTGCloud) root.MTGCloud.changed();
     return a;
   }
+  /** Store an art exactly as given (used when it comes from your account). */
+  const putArtRaw = (a) => tx('arts', 'readwrite', (s) => s.put(a));
   const listArts = () => tx('arts', 'readonly', (s) => req2p(s.getAll())).then((l) => (l || []).sort((a, b) => b.added - a.added));
   const getArt = (id) => tx('arts', 'readonly', (s) => req2p(s.get(id)));
   const deleteArt = (id) => tx('arts', 'readwrite', (s) => s.delete(id));
@@ -126,7 +129,11 @@
   /* ------------------------------------------------------ collection */
 
   /** Cards saved from games: { name, tpl, art?, backArt?, savedAt } */
-  const putCollection = (item) => tx('collection', 'readwrite', (s) => s.put({ savedAt: Date.now(), ...item }));
+  const putCollection = (item) =>
+    tx('collection', 'readwrite', (s) => s.put({ savedAt: Date.now(), ...item })).then((v) => {
+      if (root.MTGCloud) root.MTGCloud.changed();
+      return v;
+    });
   const listCollection = () => tx('collection', 'readonly', (s) => req2p(s.getAll())).then((l) => (l || []).sort((a, b) => a.name.localeCompare(b.name)));
   const getCollection = (name) => tx('collection', 'readonly', (s) => req2p(s.get(name)));
   const removeCollection = (name) => tx('collection', 'readwrite', (s) => s.delete(name));
@@ -226,7 +233,7 @@
   }
 
   const api = {
-    addArt, listArts, getArt, deleteArt, driveUrl, artSrc, fileToData,
+    addArt, putArtRaw, listArts, getArt, deleteArt, driveUrl, artSrc, fileToData,
     putCollection, listCollection, getCollection, removeCollection,
     saveGameImages, loadGameImages, deleteGameImages,
     normName, nameFromFile, parseMpcXml, exportBackup, importBackup, usage, persist,

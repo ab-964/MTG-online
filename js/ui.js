@@ -207,6 +207,7 @@
       : '<p class="muted">No hosted games yet.</p>';
 
     renderHistory();
+    if (window.MTGCloud) window.MTGCloud.onLobby();
   }
 
   /** Last 5 games on this device: who hosted, when, and a button to get back in. */
@@ -3795,7 +3796,9 @@
   function deckColor(d) {
     return (d && (d.color || (d.sleeve && d.sleeve.backColor))) || '#2b3a67';
   }
-  function saveDecks(list) {
+  function saveDecks(list, opts = {}) {
+    // stamp edits / note deletions so a logged-in account can sync them
+    if (!opts.fromCloud && window.MTGCloud) window.MTGCloud.noteDecks(savedDecks(), list);
     return Store.set(DECKS_KEY, list.slice(0, 20));
   }
   function rememberDeck(deck) {
@@ -3824,6 +3827,7 @@
     if (effects && effects.length) lib[cardName] = effects;
     else delete lib[cardName];
     Store.set(FX_KEY, lib);
+    if (window.MTGCloud) window.MTGCloud.changed();
   }
   /** Fill in effects from the per-card library for cards that have none. */
   function withKnownEffects(deck) {

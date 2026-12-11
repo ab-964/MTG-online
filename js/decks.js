@@ -384,6 +384,7 @@
         U.saveDecks(list);
         const fx = { ...(window.MTGNet.Store.get(U.FX_KEY) || {}), ...res.effects };
         window.MTGNet.Store.set(U.FX_KEY, fx);
+        if (window.MTGCloud) window.MTGCloud.changed();
         artCache.clear();
         toast(`Imported ${res.decks.length} deck(s), ${res.arts} art(s) and ${res.collection} collection card(s).`);
         return draw();

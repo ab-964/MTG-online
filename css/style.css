@@ -975,3 +975,9 @@ img[src*="drive.google.com/thumbnail"], img[src*="googleusercontent.com/d/"] {
 .cmdtab .zempty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.35); font-size: 11px; text-align: center; pointer-events: none; }
 .cmdtab .cmd-slot[data-act] { cursor: pointer; }
 .cmdtab .cmd-slot.drop-hover { border-color: var(--accent-2) !important; }
+/* account box in the lobby */
+.acct-form { max-width: 520px; }
+.acct-form .row { display: flex; gap: 8px; }
+.acct-in { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.acct-in > div { flex: 1; min-width: 180px; }
+#account-box .bad { color: #ff8a80; }
