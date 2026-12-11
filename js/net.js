@@ -67,6 +67,30 @@
     seatKey: (code, name) => `${SEAT_KEY}${code}${name ? `.${String(name).toLowerCase()}` : ''}`,
     getSeat: (code, name) => Store.get(Store.seatKey(code, name)) || (name ? null : Store.get(SEAT_KEY + code)),
     setSeat: (code, name, seat) => Store.set(Store.seatKey(code, name), seat),
+    /** Recent games on this device (hosted or joined), newest first. */
+    history() {
+      let list = Store.get('mtgtt.history');
+      if (!Array.isArray(list)) {
+        // first time: build it from the games this device already knows about
+        list = Store.keys(SEAT_KEY)
+          .map((k) => ({ code: k.slice(SEAT_KEY.length).split('.')[0], ...(Store.get(k) || {}) }))
+          .filter((x) => x.code && !Store.loadGame(x.code))
+          .map((x) => ({ code: x.code, gameName: x.gameName || x.code, host: '', role: 'guest', name: x.name || '', at: x.joinedAt || 0 }))
+          .concat(Store.listGames().map((g) => {
+            const hp = g.players.find((pl) => pl.id === g.hostPlayerId);
+            return { code: g.id, gameName: g.name, host: hp ? hp.name : '', role: 'host', name: hp ? hp.name : '', at: g.updatedAt || 0 };
+          }))
+          .sort((a, b) => b.at - a.at)
+          .slice(0, 12);
+        Store.set('mtgtt.history', list);
+      }
+      return list.filter((h) => h && h.code);
+    },
+    addHistory(entry) {
+      const list = Store.history().filter((h) => h.code !== entry.code || h.role !== entry.role);
+      list.unshift({ ...entry, at: Date.now() });
+      Store.set('mtgtt.history', list.slice(0, 12));
+    },
   };
 
   const peerIdFor = (code) => PEER_PREFIX + String(code).toLowerCase();
@@ -153,6 +177,8 @@
         return;
       }
       this.onStatus({ level: 'warn', text: 'Opening game for friends…' });
+      const hp = this.game.players.find((pl) => pl.id === this.game.hostPlayerId);
+      Store.addHistory({ code: this.game.id, gameName: this.game.name, host: hp ? hp.name : '', role: 'host', name: hp ? hp.name : '' });
       const peer = new Peer(peerIdFor(this.game.id), { debug: 1 });
       this.peer = peer;
       peer.on('open', () => this.status());
@@ -227,7 +253,8 @@
         }
         conn.playerId = player.id;
         this.conns.add(conn);
-        conn.send({ type: 'welcome', playerId: player.id, token: player.token, name: player.name, gameName: g.name });
+        const hostP = g.players.find((pl) => pl.id === g.hostPlayerId);
+        conn.send({ type: 'welcome', playerId: player.id, token: player.token, name: player.name, gameName: g.name, hostName: hostP ? hostP.name : '' });
         this.status();
         this.publish();
         return;
@@ -546,6 +573,7 @@
           this.playerId = msg.playerId;
           this.name = msg.name;
           Store.setSeat(this.code, msg.name, { token: msg.token, name: msg.name, playerId: msg.playerId, gameName: msg.gameName, joinedAt: Date.now() });
+          Store.addHistory({ code: this.code, gameName: msg.gameName || this.code, host: msg.hostName || '', role: 'guest', name: msg.name });
           this.onStatus({ level: 'good', text: 'Connected to host' });
           break;
         case 'need-name':

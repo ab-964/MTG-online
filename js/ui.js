@@ -206,16 +206,32 @@
           .join('')
       : '<p class="muted">No hosted games yet.</p>';
 
-    const seats = Store.keys('mtgtt.seat.')
-      .map((k) => ({ code: k.slice('mtgtt.seat.'.length).split('.')[0], ...(Store.get(k) || {}) }))
-      .filter((s) => !Store.loadGame(s.code))
-      .sort((a, b) => (b.joinedAt || 0) - (a.joinedAt || 0))
-      .slice(0, 6);
-    $('#recent-joins').innerHTML = seats.length
-      ? `<div class="recent muted">Rejoin: ${seats
-          .map((s) => `<button class="btn small" data-rejoin="${esc(s.code)}" data-name="${esc(s.name || '')}">${esc(s.gameName || s.code)} (${esc(s.name || '')})</button>`)
-          .join('')}</div>`
-      : '';
+    renderHistory();
+  }
+
+  /** Last 5 games on this device: who hosted, when, and a button to get back in. */
+  function renderHistory() {
+    const hist = Store.history().slice(0, 5);
+    $('#recent-joins').innerHTML = '';
+    $('#history-list').innerHTML = hist.length
+      ? hist
+          .map((h) => {
+            const mine = h.role === 'host';
+            const saved = mine && Store.loadGame(h.code);
+            const btn = mine
+              ? saved
+                ? `<button class="btn primary" data-host="${esc(h.code)}">Host again</button>`
+                : '<span class="muted small">Deleted</span>'
+              : `<button class="btn primary" data-rejoin="${esc(h.code)}" data-name="${esc(h.name || '')}">Rejoin</button>`;
+            return `<div class="hosted">
+              <div class="meta"><b>${esc(h.gameName || h.code)}</b>
+                <span class="muted small">${mine ? 'You hosted' : `Hosted by <b style="display:inline">${esc(h.host || '?')}</b>`} ·
+                Code <b style="display:inline;color:var(--accent);letter-spacing:2px">${esc(h.code)}</b>${!mine && h.name ? ` · you were ${esc(h.name)}` : ''} · ${relTime(h.at)}</span></div>
+              ${btn}
+            </div>`;
+          })
+          .join('')
+      : '<p class="muted">No games yet. Games you host or join show up here.</p>';
   }
 
   function setupLobby() {
