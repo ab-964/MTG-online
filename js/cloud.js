@@ -131,18 +131,34 @@
       '',
       'This code works once: if they ask again, a new email comes with a new code.',
     ].join('\n');
+    const subject = `MTG Online: password reset for ${user} (code ${code})`;
+    // a plain form post (no JSON) so the browser doesn't need an extra permission check first
+    const form = new FormData();
+    form.append('_subject', subject);
+    form.append('_template', 'box');
+    form.append('_captcha', 'false');
+    form.append('Username', user);
+    form.append('One-time code', code);
+    form.append('Instructions', steps);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
     let res;
+    let d = {};
     try {
-      res = await fetch(`https://formsubmit.co/ajax/${ADMIN_EMAIL}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ _subject: `MTG Online: password reset for ${user} (code ${code})`, _template: 'box', _captcha: 'false', Username: user, 'One-time code': code, Instructions: steps }),
-      });
-    } catch {
-      throw new Error("Couldn't send the request. Check your internet and try again.");
+      res = await fetch(`https://formsubmit.co/ajax/${ADMIN_EMAIL}`, { method: 'POST', headers: { Accept: 'application/json' }, body: form, signal: ctl.signal });
+      d = await res.json().catch(() => ({}));
+    } catch (err) {
+      const e = new Error(err && err.name === 'AbortError' ? 'The email service didn’t answer in time.' : "Couldn't reach the email service.");
+      e.mail = { code, subject, steps };
+      throw e;
+    } finally {
+      clearTimeout(timer);
     }
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok || String(d.success) === 'false') throw new Error(`Couldn't email the admin${d.message ? `: ${d.message}` : ''}.`);
+    if (!res.ok || String(d.success) === 'false') {
+      const e = new Error(/activat/i.test(d.message || '') ? 'The admin needs to activate the email service first: they’ve been sent an activation email (check spam). Try again once it’s activated.' : `Couldn't email the admin${d.message ? `: ${d.message}` : ''}.`);
+      e.mail = { code, subject, steps };
+      throw e;
+    }
     last[user] = { code, at: Date.now() };
     Store().set('mtgtt.resetAsked', last);
     return code;
@@ -572,7 +588,14 @@
               Once they say it's done, come back and press <b>Create account</b> with the same username and a new password. Your decks will still be there.`;
           } catch (err) {
             go.disabled = false;
-            msg.innerHTML = `<span class="bad">${esc(err.message)}</span>`;
+            go.textContent = 'Try again';
+            // backup: send the same email from the player's own email app
+            const m = err.mail;
+            const href = m ? `mailto:${ADMIN_EMAIL}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.steps)}` : '';
+            msg.innerHTML = `<span class="bad">${esc(err.message)}</span>${
+              m ? `<br><a class="btn small" style="margin-top:6px;display:inline-block" href="${esc(href)}">Send it from my email app instead</a>
+                  <div class="muted small" style="margin-top:4px">Your code is <b class="fp-code">${esc(m.code)}</b>.</div>` : ''
+            }`;
           }
         };
         go.addEventListener('click', run);
