@@ -981,3 +981,5 @@ img[src*="drive.google.com/thumbnail"], img[src*="googleusercontent.com/d/"] {
 .acct-in { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .acct-in > div { flex: 1; min-width: 180px; }
 #account-box .bad { color: #ff8a80; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--accent-2, #8fb3e0); text-decoration: underline; cursor: pointer; justify-self: start; }
+.fp-code { letter-spacing: 2px; color: var(--accent, #e3b341); font-size: 1.1em; }
